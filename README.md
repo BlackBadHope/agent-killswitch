@@ -130,7 +130,7 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - **Cloud Control Plane (Hybrid SaaS):** [integrity-harness.pages.dev](https://integrity-harness.pages.dev) — tamper-evident SHA-256 Cloud Witness notarization, central multi-host Killswitch API, and team license management.
 - **1-Click MCP Skills & Paid Packs (Agensi Storefront):** [agensi.io/r/BLACKHOPE](https://www.agensi.io/r/BLACKHOPE)
   - **Production Agent Reliability Suite ($35, Save 19%):** [Evidence-Budget Test & Monitor Gate + Zero-LLM Swarm Heartbeat & Orthogonal Consensus](https://www.agensi.io/bundles/production-agent-reliability-suite)
-  - **Master All-Access Agent Governance Bundle ($79, Save 23%):** [Evidence Gate + Swarm Consensus + Uroboros Ops-Route Anti-Glass-Cage Audit Kit](https://www.agensi.io/bundles/master-all-access-agent-governance-bundle)
+  - **Master All-Access Agent Governance Bundle ($79, Save 48% off $151):** [All 4 Paid Governance Packs (Evidence Gate + Swarm Consensus + Uroboros Ops-Route Audit + Cross-Host pwsh 7 / Linux Safety Suite)](https://www.agensi.io/bundles/master-all-access-agent-governance-bundle)
 - **Free Companion OSS Tool:** [BlackBadHope/agent-token-forensics](https://github.com/BlackBadHope/agent-token-forensics) — read-only JSONL token, prompt-cache, and retry-loop forensics across Claude Code, Codex CLI, Cursor, and Gemini.
 
 ## License
