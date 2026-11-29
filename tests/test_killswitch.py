@@ -1,0 +1,354 @@
+"""Comprehensive unit tests for agent-killswitch (Windows, Linux, macOS, Web UI, Agensi gate)."""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from agent_killswitch import ancestry, core, web
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+AGENSI_SCRIPT = REPO_ROOT / "agensi-skill" / "scripts" / "killswitch_gate.py"
+
+
+class BaseTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.state = self.dir / "state.json"
+        self.log = self.dir / "audit.jsonl"
+        self._saved_env = {
+            k: os.environ.get(k)
+            for k in ("AGENT_KILLSWITCH_STATE", "AGENT_KILLSWITCH_LOG", "LLM_VENDOR")
+        }
+        os.environ["AGENT_KILLSWITCH_STATE"] = str(self.state)
+        os.environ["AGENT_KILLSWITCH_LOG"] = str(self.log)
+        os.environ.pop("LLM_VENDOR", None)
+        self._orig_detect = ancestry.detect_vendor
+        self._orig_web_actor = ancestry.web_actor
+
+    def tearDown(self) -> None:
+        ancestry.detect_vendor = self._orig_detect
+        ancestry.web_actor = self._orig_web_actor
+        for k, v in self._saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self.tmp.cleanup()
+
+    def as_actor(self, actor: str) -> None:
+        ancestry.detect_vendor = lambda *a, **k: actor
+
+    def read_state(self) -> dict:
+        return json.loads(self.state.read_text(encoding="utf-8"))
+
+
+class WindowsAncestryTests(BaseTestCase):
+    CASES = (
+        (["python.exe", "bash.exe", "ssh.exe", "claude.exe", "explorer.exe"], {}, "claude"),
+        (["python.exe", "language_server_windows_x64.exe", "antigravity.exe"], {}, "antigravity"),
+        (["python.exe", "cmd.exe", "codex.exe"], {"LLM_VENDOR": "cursor"}, "codex"),
+        (["python.exe", "cursor.exe", "explorer.exe"], {}, "cursor"),
+        (["python.exe", "bash.exe"], {}, "unknown_llm"),
+        (["python.exe"], {}, "unknown_llm"),
+        ([], {}, "unknown_llm"),
+        (["python.exe", "node.exe", "explorer.exe"], {}, "unknown_llm"),
+        (["python.exe", "node.exe"], {"LLM_VENDOR": "owner"}, "unknown_llm"),
+        (["python.exe", "cmd.exe", "ssh.exe", "pwsh.exe", "windowsterminal.exe", "explorer.exe"], {}, "owner"),
+        (["python.exe", "pwsh.exe", "windowsterminal.exe", "svchost.exe", "services.exe", "wininit.exe"], {}, "owner"),
+        # Orphaned shells without a live session anchor must fail closed.
+        (["python.exe", "pwsh.exe"], {}, "unknown_llm"),
+        (["python.exe", "cmd.exe"], {}, "unknown_llm"),
+        (["python.exe", "powershell.exe", "conhost.exe", "pwsh.exe"], {}, "unknown_llm"),
+        (["python.exe", "pwsh.exe", "explorer.exe"], {}, "owner"),
+        (["python.exe", "powershell.exe", "svchost.exe", "services.exe", "wininit.exe"], {}, "service"),
+        (["python.exe", "bash.exe", "ssh.exe", "pythonw.exe"], {}, "service"),
+        (["python.exe", "bash.exe"], {"CLAUDECODE": "1"}, "claude"),
+        (["python.exe", "sh.exe", "ssh.exe"], {"AI_AGENT": "claude-code_2_agent"}, "claude"),
+        (["python.exe", "bash.exe"], {"CLAUDECODE": "0"}, "unknown_llm"),
+        (["python.exe", "pwsh.exe", "windowsterminal.exe", "explorer.exe"], {"CLAUDECODE": "1"}, "claude"),
+        ([], {"CLAUDECODE": "1"}, "unknown_llm"),
+    )
+
+    def test_windows_classification(self) -> None:
+        for names, env, expected in self.CASES:
+            with self.subTest(names=names, env=env):
+                self.assertEqual(ancestry.detect_vendor(names, env=env), expected)
+
+    def test_msys_table_parsing(self) -> None:
+        sample = (
+            "      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND\n"
+            "   242585  242584  242581      46052  ?         197609 21:46:17 /c/Python312/python\n"
+            "S  242581       1  242581      35500  ?         197609 21:46:17 /usr/bin/bash\n"
+            "   242584  242581  242581      12868  ?         197609 21:46:17 /usr/bin/ssh\n"
+            "garbage line\n"
+        )
+        self.assertEqual(ancestry._parse_msys_ps(sample), {46052: 12868, 12868: 35500})
+
+
+class PosixAndMacOSAncestryTests(BaseTestCase):
+    def test_linux_classifier(self) -> None:
+        owner_chain = [
+            ("python", "/usr/bin/agent-killswitch"),
+            ("bash", "/bin/bash"),
+            ("gnome-terminal-server", "/usr/libexec/gnome-terminal-server"),
+            ("systemd", "/sbin/init"),
+        ]
+        self.assertEqual(ancestry.classify_linux(owner_chain, {}), "owner")
+
+        claude_chain = [
+            ("python", "killswitch.py"),
+            ("bash", "/bin/bash"),
+            ("node", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"),
+            ("systemd", "/sbin/init"),
+        ]
+        self.assertEqual(ancestry.classify_linux(claude_chain, {}), "claude")
+
+        detached_shell = [("python", "killswitch.py"), ("bash", "/bin/bash"), ("systemd", "/sbin/init")]
+        self.assertEqual(ancestry.classify_linux(detached_shell, {}), "unknown_llm")
+        self.assertEqual(ancestry.classify_linux(detached_shell, {"CLAUDECODE": "1"}), "claude")
+
+        ssh_session = [("python", "killswitch.py"), ("bash", "/bin/bash"), ("sshd", "/usr/sbin/sshd"), ("systemd", "")]
+        self.assertEqual(ancestry.classify_linux(ssh_session, {}), "unknown_llm")
+
+    def test_macos_ps_parsing_and_walk(self) -> None:
+        ps_out = (
+            "    1     0 /sbin/launchd\n"
+            "  501     1 /Applications/iTerm.app/Contents/MacOS/iTerm2\n"
+            "  610   501 /usr/bin/login\n"
+            "  611   610 -zsh\n"
+            "  900   611 /opt/homebrew/bin/python3.12\n"
+            "  950   611 /Applications/Claude.app/Contents/MacOS/Claude\n"
+            "  951   950 /bin/zsh\n"
+            "  952   951 /opt/homebrew/bin/python3.12\n"
+        )
+        table = ancestry._parse_macos_ps(ps_out)
+        self.assertEqual(table[611], (610, "-zsh"))
+
+        args_map = {
+            900: ["python3.12", "killswitch.py", "status"],
+            952: ["python3.12", "killswitch.py", "resume"],
+        }
+        owner_entries = ancestry.read_macos_ancestry(
+            start_pid=900, ps_table=table, args_loader=lambda p: args_map.get(p, [])
+        )
+        self.assertIsNotNone(owner_entries)
+        self.assertEqual(ancestry.classify_macos(owner_entries, {}), "owner")
+
+        claude_entries = ancestry.read_macos_ancestry(
+            start_pid=952, ps_table=table, args_loader=lambda p: args_map.get(p, [])
+        )
+        self.assertIsNotNone(claude_entries)
+        self.assertEqual(ancestry.classify_macos(claude_entries, {}), "claude")
+
+    def test_lsof_peer_parser(self) -> None:
+        lsof_out = (
+            "p4412\n"
+            "n127.0.0.1:53210->127.0.0.1:8787\n"
+            "p9901\n"
+            "n127.0.0.1:8787->127.0.0.1:53210\n"
+        )
+        self.assertEqual(ancestry._parse_lsof_peer(lsof_out, 53210, 8787), 4412)
+        self.assertEqual(ancestry._parse_lsof_peer(lsof_out, 11111, 8787), 0)
+
+    def test_live_ancestry_nonempty_on_supported_os(self) -> None:
+        if ancestry.ANCESTRY_SUPPORTED:
+            names = ancestry.get_process_ancestor_names()
+            self.assertGreater(len(names), 0)
+
+
+class PolicyAndAdminTests(BaseTestCase):
+    def ns(self, **kw) -> argparse.Namespace:
+        return argparse.Namespace(state=None, reason=None, **kw)
+
+    def test_evaluation_matrix(self) -> None:
+        def ok(vendor: str, action: str = "ssh") -> bool:
+            return core.is_allowed(vendor=vendor, action=action, state_file=self.state)[0]
+
+        self.assertTrue(ok("claude"))
+        self.assertTrue(ok("service"))
+        self.assertFalse(ok("unknown_llm"))
+        self.assertFalse(ok("unregistered-vendor"))
+
+        state = core.load_state(self.state)
+        state["vendors"]["claude"]["enabled"] = False
+        core.save_state(self.state, state, "test")
+        self.assertFalse(ok("claude"))
+        self.assertTrue(ok("codex"))
+
+        state["vendors"]["claude"]["enabled"] = True
+        state["scopes"]["secrets"] = False
+        core.save_state(self.state, state, "test")
+        self.assertFalse(ok("claude", "secrets"))
+        self.assertTrue(ok("claude", "ssh"))
+
+        state["master_panic"] = True
+        core.save_state(self.state, state, "test")
+        self.assertFalse(ok("codex"))
+        self.assertFalse(ok("service"))
+        self.assertTrue(ok("owner"))
+
+    def test_corrupt_state_fails_closed(self) -> None:
+        self.state.write_text("{corrupt json", encoding="utf-8")
+        self.assertFalse(core.is_allowed(vendor="claude", state_file=self.state)[0])
+        self.assertTrue(core.is_allowed(vendor="owner", state_file=self.state)[0])
+
+    def test_llm_can_tighten_but_never_restore(self) -> None:
+        self.as_actor("claude")
+        self.assertEqual(core.cmd_set_vendor(self.ns(vendor="cursor"), False), 0)
+        self.assertFalse(self.read_state()["vendors"]["cursor"]["enabled"])
+        self.assertEqual(core.cmd_set_vendor(self.ns(vendor="cursor"), True), core.EXIT_REFUSED)
+        self.assertFalse(self.read_state()["vendors"]["cursor"]["enabled"])
+
+        self.assertEqual(core.cmd_set_scope(self.ns(scope="deploy"), False), 0)
+        self.assertFalse(self.read_state()["scopes"]["deploy"])
+        self.assertEqual(core.cmd_set_scope(self.ns(scope="deploy"), True), core.EXIT_REFUSED)
+
+        self.assertEqual(core.cmd_panic(self.ns()), 0)
+        self.assertEqual(core.cmd_resume(self.ns()), core.EXIT_REFUSED)
+        self.assertTrue(self.read_state()["master_panic"])
+
+    def test_owner_can_restore(self) -> None:
+        self.as_actor("claude")
+        core.cmd_set_vendor(self.ns(vendor="cursor"), False)
+        core.cmd_panic(self.ns())
+
+        self.as_actor("owner")
+        self.assertEqual(core.cmd_resume(self.ns()), 0)
+        self.assertEqual(core.cmd_set_vendor(self.ns(vendor="cursor"), True), 0)
+        state = self.read_state()
+        self.assertFalse(state["master_panic"])
+        self.assertTrue(state["vendors"]["cursor"]["enabled"])
+
+    def test_vendor_name_validation_and_owner_spoof_blocked(self) -> None:
+        self.as_actor("owner")
+        self.assertEqual(core.cmd_set_vendor(self.ns(vendor="x; rm -rf /"), False), 2)
+
+        self.as_actor("claude")
+        core.cmd_panic(self.ns())
+        args = argparse.Namespace(
+            state=None,
+            vendor="owner",
+            action="deploy",
+            target="prod",
+            match_blocked=False,
+            verbose=False,
+            also_state=None,
+        )
+        self.assertEqual(core.cmd_check(args), core.EXIT_REFUSED)
+
+
+class DashboardTests(BaseTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.server = web.ThreadingHTTPServer(("127.0.0.1", 0), web.KillswitchHTTPHandler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        super().tearDown()
+
+    def post(self, path: str, payload: dict, origin: str | None = None) -> int:
+        headers = {"Content-Type": "application/json"}
+        if origin:
+            headers["Origin"] = origin
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", path, body=json.dumps(payload).encode("utf-8"), headers=headers)
+            resp = conn.getresponse()
+            resp.read()
+            return resp.status
+        finally:
+            conn.close()
+
+    def test_restore_is_owner_only_and_cross_origin_refused(self) -> None:
+        ancestry.web_actor = lambda names: "claude"
+        self.assertEqual(self.post("/api/toggle", {"vendor": "codex", "enabled": False}), 200)
+        self.assertEqual(self.post("/api/panic", {}), 200)
+        self.assertEqual(self.post("/api/toggle", {"vendor": "codex", "enabled": True}), 403)
+        self.assertEqual(self.post("/api/resume", {}), 403)
+
+        ancestry.web_actor = lambda names: "owner"
+        self.assertEqual(self.post("/api/panic", {}, origin="http://evil.example"), 403)
+        self.assertEqual(self.post("/api/resume", {}, origin=f"http://127.0.0.1:{self.port}"), 200)
+        self.assertEqual(self.post("/api/toggle", {"vendor": "codex", "enabled": True}), 200)
+        state = self.read_state()
+        self.assertFalse(state["master_panic"])
+        self.assertTrue(state["vendors"]["codex"]["enabled"])
+
+    def test_web_actor_classification(self) -> None:
+        ancestry.web_actor = self._orig_web_actor
+        self.assertEqual(ancestry.web_actor(["chrome.exe", "explorer.exe"]), "owner")
+        self.assertEqual(ancestry.web_actor(["safari", "launchd"]), "owner")
+        self.assertEqual(ancestry.web_actor(["chrome.exe", "claude.exe"]), "claude")
+        self.assertEqual(ancestry.web_actor(["curl", "bash"]), "unknown_llm")
+        self.assertEqual(ancestry.web_actor([]), "unknown_llm")
+
+    def test_live_tcp_peer_pid(self) -> None:
+        if not ancestry.ANCESTRY_SUPPORTED:
+            self.skipTest("Unsupported OS")
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            with socket.create_connection(listener.getsockname()) as client:
+                conn, _ = listener.accept()
+                with conn:
+                    pid = ancestry.tcp_peer_pid(client.getsockname()[1], listener.getsockname()[1])
+        self.assertEqual(pid, os.getpid())
+
+
+class AgensiStandaloneGateTests(BaseTestCase):
+    def test_agensi_script_size_and_cli_behavior(self) -> None:
+        self.assertTrue(AGENSI_SCRIPT.is_file())
+        self.assertLess(AGENSI_SCRIPT.stat().st_size, 20_000, "Agensi script must stay under 20 KB")
+
+        env = dict(os.environ)
+        env["AGENT_KILLSWITCH_STATE"] = str(self.state)
+        env["AGENT_KILLSWITCH_LOG"] = str(self.log)
+        env["LLM_VENDOR"] = "claude"
+
+        res = subprocess.run(
+            [sys.executable, str(AGENSI_SCRIPT), "panic", "--reason", "unit test"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        res_resume = subprocess.run(
+            [sys.executable, str(AGENSI_SCRIPT), "resume"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(res_resume.returncode, 3)
+
+        res_check = subprocess.run(
+            [sys.executable, str(AGENSI_SCRIPT), "check", "--action", "deploy"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(res_check.returncode, 3)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

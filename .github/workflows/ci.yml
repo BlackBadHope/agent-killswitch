@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.12"]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install ruff and package (clean-room)
+        run: |
+          python -m pip install --upgrade pip ruff
+          python -m pip install --no-deps .
+
+      - name: Lint with ruff
+        run: ruff check agent_killswitch killswitch.py tests agensi-skill/scripts
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Clean-room CLI & Agensi gate smoke check
+        run: |
+          agent-killswitch status --json
+          python agensi-skill/scripts/killswitch_gate.py status
