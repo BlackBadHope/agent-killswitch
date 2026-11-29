@@ -123,7 +123,15 @@ ruff check agent_killswitch killswitch.py tests agensi-skill/scripts
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Need **team-wide central Killswitch, SHA-256 Cloud Witness, cross-vendor Turn-Memory, and Quota Brakes**? Check out **Integrity Harness** (link on my GitHub profile).
+## Full Production Suite, Bundles & Cloud Control Plane
+
+`agent-killswitch` is the free open-source foundation of the **Integrity Harness** ecosystem:
+
+- **Cloud Control Plane (Hybrid SaaS):** [integrity-harness.pages.dev](https://integrity-harness.pages.dev) — tamper-evident SHA-256 Cloud Witness notarization, central multi-host Killswitch API, and team license management.
+- **1-Click MCP Skills & Paid Packs (Agensi Storefront):** [agensi.io/r/BLACKHOPE](https://www.agensi.io/r/BLACKHOPE)
+  - **Production Agent Reliability Suite ($35, Save 19%):** [Evidence-Budget Test & Monitor Gate + Zero-LLM Swarm Heartbeat & Orthogonal Consensus](https://www.agensi.io/bundles/production-agent-reliability-suite)
+  - **Master All-Access Agent Governance Bundle ($79, Save 23%):** [Evidence Gate + Swarm Consensus + Uroboros Ops-Route Anti-Glass-Cage Audit Kit](https://www.agensi.io/bundles/master-all-access-agent-governance-bundle)
+- **Free Companion OSS Tool:** [BlackBadHope/agent-token-forensics](https://github.com/BlackBadHope/agent-token-forensics) — read-only JSONL token, prompt-cache, and retry-loop forensics across Claude Code, Codex CLI, Cursor, and Gemini.
 
 ## License
 
