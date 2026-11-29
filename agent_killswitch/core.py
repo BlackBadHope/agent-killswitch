@@ -13,11 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import ancestry, hooks, network
+from . import ancestry, cloud, hooks, network
 
 SCHEMA = "agent-killswitch/v1"
 EXIT_ALLOWED = 0
+EXIT_HOOK_BLOCK = 2
 EXIT_REFUSED = 3
+HOOK_FORMATS: tuple[str, ...] = ("none", "claude", "cursor", "codex", "gemini", "antigravity")
 LOG_ROTATE_BYTES = 5 * 1024 * 1024
 VENDOR_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
@@ -100,7 +102,7 @@ def init_state() -> dict[str, Any]:
 def _read_text_retry(path: Path, attempts: int = 3) -> str:
     for attempt in range(attempts):
         try:
-            return path.read_text(encoding="utf-8")
+            return path.read_text(encoding="utf-8-sig")
         except OSError:
             if attempt == attempts - 1:
                 raise
@@ -146,19 +148,82 @@ def load_state(path: Path, *, create_if_missing: bool = True) -> dict[str, Any]:
         return state
 
 
+def format_hook_refusal(hook_format: str, reason: str) -> str:
+    """Builds exact vendor-compatible blocking JSON payload for stdout."""
+    fmt = hook_format.strip().lower()
+    if fmt == "antigravity":
+        payload: dict[str, Any] = {"decision": "deny", "reason": reason}
+    elif fmt == "cursor":
+        payload = {"continue": False, "permission": "deny", "userMessage": reason}
+    else:
+        # claude, codex, gemini
+        payload = {"decision": "block", "reason": reason}
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def resolve_effective_vendor(claimed: str | None = None) -> str:
+    """Resolves effective caller vendor without allowing `--vendor` to spoof OS ancestry.
+
+    Always calls `ancestry.detect_vendor()` first:
+    - If OS ancestry detects a concrete LLM/service vendor, `--vendor` can NEVER override it.
+    - If OS ancestry is `unknown_llm`, `--vendor` can specify a non-owner vendor (never `owner`).
+    - If OS ancestry is `owner`, `--vendor` may be used for owner policy testing.
+    """
+    os_detected = ancestry.detect_vendor()
+    clean_claimed = claimed.strip().lower() if claimed and claimed.strip() else None
+    if os_detected not in ("owner", "unknown_llm"):
+        return os_detected
+    if clean_claimed and (clean_claimed != "owner" or os_detected == "owner"):
+        return clean_claimed
+    return os_detected
+
+
 def is_allowed(
     vendor: str | None = None,
     action: str = "any",
     target: str = "",
     state_file: Path | None = None,
+    *,
+    cloud_url: str | None = None,
+    license_key: str | None = None,
+    cloud_fail_closed: bool = False,
+    cloud_fetcher: cloud.CloudFetcher | None = None,
 ) -> tuple[bool, str]:
-    """Evaluates whether an action is allowed under the current killswitch state."""
+    """Evaluates whether an action is allowed under local + optional cloud killswitch state."""
     path = state_file or state_path()
-    state = load_state(path)
-    detected = vendor or ancestry.detect_vendor()
+    detected = resolve_effective_vendor(vendor)
 
     if detected == "owner":
         return True, "owner: interactive human execution unrestricted"
+
+    # Optional Cloud Control Plane sync (TTL-cached) or previously cached remote policy
+    resolved_key = cloud.resolve_license_key(license_key)
+    resolved_url = cloud.resolve_cloud_url(cloud_url, default_if_empty=bool(resolved_key))
+    cloud_state: dict[str, Any] | None = None
+    if resolved_url and resolved_key:
+        sync_kwargs: dict[str, Any] = {
+            "state_file": path,
+            "cloud_url": resolved_url,
+            "license_key": resolved_key,
+        }
+        if cloud_fetcher is not None:
+            sync_kwargs["fetcher"] = cloud_fetcher
+        sync_res = cloud.sync_cloud_state(**sync_kwargs)
+        if not sync_res["ok"] and cloud_fail_closed:
+            reason = f"CLOUD UNREACHABLE (fail-closed): {sync_res.get('error') or 'sync failed'}"
+            log_audit_event("block", {"vendor": detected, "action": action, "target": target, "reason": reason})
+            return False, reason
+        cloud_state = sync_res.get("state")
+    elif cloud_fail_closed and (resolved_url or cloud_url):
+        reason = "CLOUD UNREACHABLE (fail-closed): missing INTEGRITY_LICENSE_KEY / --license-key"
+        log_audit_event("block", {"vendor": detected, "action": action, "target": target, "reason": reason})
+        return False, reason
+    else:
+        cached = cloud.load_cloud_cache(path)
+        if cached:
+            cloud_state = cached.get("state")
+
+    state = load_state(path)
 
     if state.get("master_panic", False):
         reason = f"MASTER PANIC ACTIVE: all AI agent access is blocked ({state.get('note', '')})"
@@ -178,6 +243,15 @@ def is_allowed(
             },
         )
         return False, reason
+
+    cloud_ok, cloud_reason = cloud.evaluate_cloud_state(
+        detected_vendor=detected,
+        action=action,
+        cloud_state=cloud_state,
+    )
+    if not cloud_ok and cloud_reason:
+        log_audit_event("block", {"vendor": detected, "action": action, "target": target, "reason": cloud_reason})
+        return False, cloud_reason
 
     vendors = state.get("vendors", {})
     vendor_info = vendors.get(detected)
@@ -489,13 +563,14 @@ def cmd_install_hooks(args: argparse.Namespace) -> int:
         claude=bool(args.claude),
         codex=bool(args.codex),
         cursor=bool(args.cursor),
+        gemini=bool(getattr(args, "gemini", False)),
         antigravity=bool(args.antigravity),
         all_targets=bool(args.all),
     )
     if not targets:
         print(
             "agent-killswitch: specify at least one target "
-            "(--claude, --codex, --cursor, --antigravity) or --all",
+            "(--claude, --codex, --cursor, --gemini, --antigravity) or --all",
             file=sys.stderr,
         )
         return 2
@@ -531,13 +606,14 @@ def cmd_uninstall_hooks(args: argparse.Namespace) -> int:
         claude=bool(args.claude),
         codex=bool(args.codex),
         cursor=bool(args.cursor),
+        gemini=bool(getattr(args, "gemini", False)),
         antigravity=bool(args.antigravity),
         all_targets=bool(args.all),
     )
     if not targets:
         print(
             "agent-killswitch: specify at least one target "
-            "(--claude, --codex, --cursor, --antigravity) or --all",
+            "(--claude, --codex, --cursor, --gemini, --antigravity) or --all",
             file=sys.stderr,
         )
         return 2
@@ -716,8 +792,9 @@ def cmd_thaw(args: argparse.Namespace) -> int:
 
 
 def cmd_harden(args: argparse.Namespace) -> int:
-    path = state_path(_effective_state(args))
-    res = network.harden_state(path, dry_run=bool(args.dry_run))
+    explicit = _effective_state(args)
+    target_path = Path(explicit) if explicit else Path(network.default_hardened_state_path())
+    res = network.harden_state(target_path, dry_run=bool(args.dry_run))
     if args.json:
         print(json.dumps(res, indent=2))
     elif not res["ok"]:
@@ -725,6 +802,8 @@ def cmd_harden(args: argparse.Namespace) -> int:
     else:
         prefix = "[DRY-RUN] " if args.dry_run else ""
         print(f"{prefix}agent-killswitch harden [{res['platform']}]: {res['state_file']}")
+        for warning in res.get("warnings", []):
+            print(f"  Warning: {warning}")
         for cmd in res["commands"]:
             print(f"  {' '.join(cmd)}")
         if args.dry_run and res.get("rollback_commands"):
@@ -734,18 +813,63 @@ def cmd_harden(args: argparse.Namespace) -> int:
     if not res["ok"]:
         return 1
     if not args.dry_run:
-        log_audit_event("harden", {"actor": ancestry.detect_vendor(), "state_file": str(path)})
+        log_audit_event("harden", {"actor": ancestry.detect_vendor(), "state_file": str(target_path)})
+    return 0
+
+
+def cmd_cloud_sync(args: argparse.Namespace) -> int:
+    path = state_path(_effective_state(args))
+    try:
+        res = cloud.sync_cloud_state(
+            state_file=path,
+            cloud_url=getattr(args, "cloud_url", None),
+            license_key=getattr(args, "license_key", None),
+            force=True,
+        )
+    except ValueError as exc:
+        print(f"agent-killswitch cloud-sync: ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2))
+    elif not res["configured"]:
+        print(f"agent-killswitch cloud-sync: ERROR: {res['error']}", file=sys.stderr)
+    elif not res["ok"]:
+        cached_note = " (falling back to cached remote state)" if res.get("from_cache") else ""
+        print(
+            f"agent-killswitch cloud-sync: OFFLINE/ERROR: {res['error']}{cached_note}",
+            file=sys.stderr,
+        )
+    else:
+        st = res.get("state") or {}
+        panic_label = "ACTIVE (LATCHED LOCALLY)" if st.get("master_panic") else "CLEAR"
+        print(f"agent-killswitch cloud-sync: OK ({res['cloud_url']})")
+        print(f"  Master Panic:     {panic_label}")
+        print(f"  Disabled Vendors: {', '.join(st.get('disabled_vendors') or []) or 'none'}")
+        print(f"  Disabled Scopes:  {', '.join(st.get('disabled_scopes') or []) or 'none'}")
+
+    if not res["configured"]:
+        return 2
+    if not res["ok"]:
+        return 1
     return 0
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    claimed = args.vendor if args.vendor and args.vendor.lower() != "owner" else None
+    claimed = args.vendor if args.vendor and args.vendor.strip().lower() != "owner" else None
+    hook_format = str(getattr(args, "hook_format", "none") or "none").strip().lower()
+    cloud_url = getattr(args, "cloud_url", None)
+    license_key = getattr(args, "license_key", None)
+    cloud_fail_closed = bool(getattr(args, "cloud_fail_closed", False))
     try:
         allowed, reason = is_allowed(
             vendor=claimed,
             action=args.action or "any",
             target=args.target or "",
             state_file=state_path(args.state),
+            cloud_url=cloud_url,
+            license_key=license_key,
+            cloud_fail_closed=cloud_fail_closed,
         )
         for extra in args.also_state or []:
             if allowed and Path(extra).is_file():
@@ -772,6 +896,12 @@ def cmd_check(args: argparse.Namespace) -> int:
         if args.verbose:
             print(f"ALLOWED: {reason}")
         return EXIT_ALLOWED
+
+    if hook_format != "none":
+        print(format_hook_refusal(hook_format, reason))
+        print(f"REFUSED BY KILLSWITCH: {reason}", file=sys.stderr)
+        return EXIT_HOOK_BLOCK
+
     print(f"REFUSED BY KILLSWITCH: {reason}", file=sys.stderr)
     return EXIT_REFUSED
 
@@ -831,11 +961,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_resume.add_argument("--dry-run", action="store_true", help="Preview resume/restore/thaw actions without mutating")
     p_resume.set_defaults(func=cmd_resume)
 
-    p_check = sub.add_parser("check", help="Gate check for hooks/scripts (exit 0 allowed, 3 refused)")
-    p_check.add_argument("--vendor", help="Override vendor check (cannot claim 'owner')")
+    p_check = sub.add_parser("check", help="Gate check for hooks/scripts (exit 0 allowed, 3 refused; 2 in hook mode)")
+    p_check.add_argument("--vendor", help="Vendor hint when ancestry is unknown/owner (never overrides detected LLM)")
     p_check.add_argument("--action", default="any", help="Action scope to check (e.g. ssh, deploy)")
     p_check.add_argument("--target", default="", help="Optional target label for audit log")
     p_check.add_argument("--also-state", action="append", help="Additional state file(s) to enforce")
+    p_check.add_argument(
+        "--hook-format",
+        choices=HOOK_FORMATS,
+        default="none",
+        help="Emit vendor-compatible blocking JSON on stdout and exit 2 on refusal",
+    )
+    p_check.add_argument("--cloud-url", help="Optional Integrity Cloud Control Plane URL (or INTEGRITY_CLOUD_URL)")
+    p_check.add_argument("--license-key", help="Optional Integrity license/agent key (or INTEGRITY_LICENSE_KEY)")
+    p_check.add_argument(
+        "--cloud-fail-closed",
+        action="store_true",
+        help="Refuse actions if Cloud Control Plane cannot be reached",
+    )
     p_check.add_argument(
         "--match-blocked",
         action="store_true",
@@ -843,6 +986,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_check.add_argument("-v", "--verbose", action="store_true", help="Print ALLOWED line on pass")
     p_check.set_defaults(func=cmd_check)
+
+    p_cs = sub.add_parser("cloud-sync", help="Sync killswitch policy & Master Panic from Integrity Cloud Control Plane")
+    p_cs.add_argument("--cloud-url", help="Cloud Control Plane base URL (default: INTEGRITY_CLOUD_URL or official URL)")
+    p_cs.add_argument("--license-key", help="License or agent sub-key (default: INTEGRITY_LICENSE_KEY)")
+    p_cs.add_argument("--state", dest="sub_state", help="Override local state JSON path")
+    p_cs.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_cs.set_defaults(func=cmd_cloud_sync)
 
     p_serve = sub.add_parser("serve", help="Run localhost web UI dashboard")
     p_serve.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
@@ -853,7 +1003,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ih.add_argument("--claude", action="store_true", help="Install hook into ~/.claude/settings.json")
     p_ih.add_argument("--codex", action="store_true", help="Install hook into ~/.codex/hooks.json")
     p_ih.add_argument("--cursor", action="store_true", help="Install hook into ~/.cursor/hooks.json")
-    p_ih.add_argument("--antigravity", action="store_true", help="Install hook into ~/.gemini/settings.json")
+    p_ih.add_argument("--gemini", action="store_true", help="Install hook into ~/.gemini/settings.json")
+    p_ih.add_argument("--antigravity", action="store_true", help="Install hook into ~/.gemini/config/hooks.json")
     p_ih.add_argument("--all", action="store_true", help="Install hooks for all supported agents")
     p_ih.add_argument("--state", dest="sub_state", help="Embed custom state JSON path in hook command")
     p_ih.add_argument("--action", help="Optional action scope passed to `agent-killswitch check --action`")
@@ -867,7 +1018,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_uh.add_argument("--claude", action="store_true", help="Remove hook from ~/.claude/settings.json")
     p_uh.add_argument("--codex", action="store_true", help="Remove hook from ~/.codex/hooks.json")
     p_uh.add_argument("--cursor", action="store_true", help="Remove hook from ~/.cursor/hooks.json")
-    p_uh.add_argument("--antigravity", action="store_true", help="Remove hook from ~/.gemini/settings.json")
+    p_uh.add_argument("--gemini", action="store_true", help="Remove hook from ~/.gemini/settings.json")
+    p_uh.add_argument("--antigravity", action="store_true", help="Remove hook from ~/.gemini/config/hooks.json")
     p_uh.add_argument("--all", action="store_true", help="Remove hooks from all supported agents")
     p_uh.add_argument("--home", help="Override home directory (for hermetic/testing uninstalls)")
     p_uh.add_argument("--dry-run", action="store_true", help="Preview removals without modifying config files")

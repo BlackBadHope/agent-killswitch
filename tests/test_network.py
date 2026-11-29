@@ -23,7 +23,7 @@ MOCK_DNS: dict[str, list[str]] = {
     "api.openai.com": ["172.66.0.243"],
     "generativelanguage.googleapis.com": ["142.250.185.74"],
     "cloudcode-pa.googleapis.com": ["142.250.185.75"],
-    "api.cursor.sh": ["104.18.22.10"],
+    "api2.cursor.sh": ["104.18.22.10"],
     "api.githubcopilot.com": ["140.82.112.21"],
     "openrouter.ai": ["104.18.2.115"],
     "api.x.ai": ["104.18.30.15"],
@@ -127,7 +127,9 @@ class NetworkCutoffTests(unittest.TestCase):
         self.assertIn("tcp dport 53 accept", plan.ruleset)
         self.assertIn("198.51.100.77", plan.ruleset)
         self.assertIn("160.79.104.10", plan.ruleset)
-        self.assertIn("tcp dport { 80, 443 } reject with tcp reset", plan.ruleset)
+        self.assertIn("api2.cursor.sh", plan.blocked_hosts)
+        self.assertNotIn("api.cursor.sh", plan.blocked_hosts)
+        self.assertIn("meta l4proto { tcp, udp } th dport { 80, 443 } reject", plan.ruleset)
         self.assertEqual(plan.rollback_commands, [["nft", "delete", "table", "inet", network.NFT_TABLE_NAME]])
 
         # Mocked elevated apply
@@ -175,11 +177,13 @@ class NetworkCutoffTests(unittest.TestCase):
         self.assertIn("--dport 22 -j RETURN", joined)
         self.assertIn("--dport 53 -j RETURN", joined)
         self.assertIn("198.51.100.77 -j RETURN", joined)
-        self.assertIn("--dports 80,443 -j REJECT", joined)
+        self.assertIn("-p tcp -m multiport --dports 80,443 -j REJECT --reject-with tcp-reset", joined)
+        self.assertIn("-p udp -m multiport --dports 80,443 -j REJECT --reject-with icmp-port-unreachable", joined)
+        self.assertIn("-p udp -m multiport --dports 80,443 -j REJECT --reject-with icmp6-port-unreachable", joined)
         self.assertIn(f"ip6tables -N {network.IPTABLES_CHAIN_NAME}", joined)
         self.assertIn(["iptables", "-X", network.IPTABLES_CHAIN_NAME], plan.rollback_commands)
 
-    def test_windows_netsh_plan_status_and_restore(self) -> None:
+    def test_windows_netsh_tcp_udp_and_localized_powershell_status_restore(self) -> None:
         plan = network.net_cut(
             dry_run=True,
             platform_name="windows",
@@ -189,41 +193,49 @@ class NetworkCutoffTests(unittest.TestCase):
         self.assertTrue(plan.ok)
         self.assertEqual(plan.backend, "netsh")
         joined = "\n".join(" ".join(c) for c in plan.commands)
-        self.assertIn(f"name={network.WINDOWS_RULE_PREFIX}IPv4_1", joined)
-        self.assertIn(f"name={network.WINDOWS_RULE_PREFIX}IPv6_1", joined)
-        self.assertIn(f"name={network.WINDOWS_RULE_PREFIX}Bin_1", joined)
+        self.assertIn(f"name={network.WINDOWS_RULE_PREFIX}IPv4_TCP_1", joined)
+        self.assertIn(f"name={network.WINDOWS_RULE_PREFIX}IPv4_UDP_1", joined)
+        self.assertIn(f"name={network.WINDOWS_RULE_PREFIX}IPv6_TCP_1", joined)
+        self.assertIn(f"name={network.WINDOWS_RULE_PREFIX}IPv6_UDP_1", joined)
+        self.assertIn(f"name={network.WINDOWS_RULE_PREFIX}Bin_TCP_1", joined)
+        self.assertIn(f"name={network.WINDOWS_RULE_PREFIX}Bin_UDP_1", joined)
+        self.assertIn("protocol=TCP", joined)
+        self.assertIn("protocol=UDP", joined)
         self.assertIn("remoteport=80,443", joined)
         self.assertNotIn("198.51.100.77", joined)
         self.assertNotIn("127.0.0.1", joined)
 
-        sample_show = (
-            "Rule Name:                            AgentKillswitch_Block_IPv4_1\n"
-            "Enabled:                              Yes\n"
-            "Rule Name:                            OtherUserRule\n"
-            "Rule Name:                            AgentKillswitch_Block_Bin_1\n"
+        # Locale-independent PowerShell Get-NetFirewallRule output (works on EN/RU/UK/DE/FR Windows)
+        sample_ps_out = (
+            "AgentKillswitch_Block_IPv4_TCP_1\n"
+            "AgentKillswitch_Block_IPv4_UDP_1\n"
+            "AgentKillswitch_Block_Bin_TCP_1\n"
         )
         calls: list[list[str]] = []
 
         def mock_win_runner(cmd, _stdin):
             calls.append(list(cmd))
-            if "show" in cmd:
-                return network.CommandResult(0, stdout=sample_show)
+            joined_cmd = " ".join(cmd)
+            if "Get-NetFirewallRule" in joined_cmd:
+                return network.CommandResult(0, stdout=sample_ps_out)
             return network.CommandResult(0)
 
         st = network.net_status(platform_name="windows", runner=mock_win_runner)
         self.assertTrue(st.active)
-        self.assertEqual(st.active_rules, ["AgentKillswitch_Block_IPv4_1", "AgentKillswitch_Block_Bin_1"])
+        self.assertEqual(st.backend, "powershell-netfirewall")
+        self.assertTrue(any("Get-NetFirewallRule" in " ".join(c) for c in st.commands))
+        self.assertEqual(
+            st.active_rules,
+            [
+                "AgentKillswitch_Block_IPv4_TCP_1",
+                "AgentKillswitch_Block_IPv4_UDP_1",
+                "AgentKillswitch_Block_Bin_TCP_1",
+            ],
+        )
 
         rest = network.net_restore(dry_run=False, platform_name="windows", runner=mock_win_runner, elevated=True)
         self.assertTrue(rest.ok)
-        self.assertIn(
-            ["netsh", "advfirewall", "firewall", "delete", "rule", "name=AgentKillswitch_Block_IPv4_1"],
-            calls,
-        )
-        self.assertIn(
-            ["netsh", "advfirewall", "firewall", "delete", "rule", "name=AgentKillswitch_Block_Bin_1"],
-            calls,
-        )
+        self.assertTrue(any("Remove-NetFirewallRule" in " ".join(c) for c in calls))
 
     def test_macos_pf_anchor_plan_status_and_restore(self) -> None:
         plan = network.net_cut(dry_run=True, platform_name="macos", resolver=fake_resolver)
@@ -235,7 +247,7 @@ class NetworkCutoffTests(unittest.TestCase):
         self.assertIn("pass out quick proto tcp to any port 22", plan.ruleset)
         self.assertIn("pass out quick proto { tcp, udp } to any port 53", plan.ruleset)
         self.assertIn("table <ak_allow>", plan.ruleset)
-        self.assertIn("block return-rst out quick proto tcp to <ak_block> port { 80, 443 }", plan.ruleset)
+        self.assertIn("block return out quick proto { tcp, udp } to <ak_block> port { 80, 443 }", plan.ruleset)
 
         def mock_pf_runner(cmd, _stdin):
             if "-sr" in cmd:
@@ -350,7 +362,34 @@ class FreezeAndThawTests(unittest.TestCase):
         expected_cont = getattr(signal, "SIGCONT", 18)
         self.assertEqual(sent, [(401, expected_cont)])
 
-    def test_windows_freeze_returns_documented_safe_plan(self) -> None:
+    def test_freeze_precision_ignores_arbitrary_args_and_includes_posix_children(self) -> None:
+        procs = [
+            *self._sample_procs(),
+            # False-positive traps: arbitrary CLI args mentioning LLM names MUST NOT match!
+            network.ProcessRecord(pid=450, ppid=200, name="vim", cmdline="vim claude.md"),
+            network.ProcessRecord(pid=451, ppid=200, name="grep", cmdline="grep -rn cursor /etc"),
+            network.ProcessRecord(pid=452, ppid=200, name="python", cmdline="python /home/user/app.py --model claude"),
+            # Descendant child process spawned by claude (401) -> MUST be included on POSIX!
+            network.ProcessRecord(pid=460, ppid=401, name="bash", cmdline="bash -c 'npm run deploy'"),
+            network.ProcessRecord(pid=461, ppid=460, name="curl", cmdline="curl https://prod.example"),
+        ]
+        sent: list[tuple[int, int]] = []
+        res = network.freeze_or_thaw_agents(
+            thaw=False,
+            vendor_filter="claude",
+            dry_run=False,
+            platform_name="linux",
+            process_table=procs,
+            current_pid=300,
+            signaler=lambda pid, sig: sent.append((pid, sig)),
+        )
+        self.assertTrue(res["ok"])
+        frozen_pids = sorted(item["pid"] for item in res["affected"])
+        self.assertEqual(frozen_pids, [401, 460, 461])
+        for safe_pid in (450, 451, 452):
+            self.assertNotIn(safe_pid, frozen_pids)
+
+    def test_windows_freeze_returns_honest_unsupported_live_and_ok_dry_run(self) -> None:
         win_procs = [
             network.ProcessRecord(pid=10, ppid=4, name="explorer.exe", cmdline="explorer.exe"),
             network.ProcessRecord(pid=20, ppid=10, name="windowsterminal.exe", cmdline="windowsterminal.exe"),
@@ -358,17 +397,29 @@ class FreezeAndThawTests(unittest.TestCase):
             network.ProcessRecord(pid=40, ppid=30, name="python.exe", cmdline="python.exe"),
             network.ProcessRecord(pid=501, ppid=10, name="claude.exe", cmdline="claude.exe"),
         ]
-        res = network.freeze_or_thaw_agents(
+        # Live freeze on Windows MUST honestly report ok=False, supported=False
+        res_live = network.freeze_or_thaw_agents(
             thaw=False,
             dry_run=False,
             platform_name="windows",
             process_table=win_procs,
             current_pid=40,
         )
-        self.assertTrue(res["ok"])
-        self.assertFalse(res["supported"])
-        self.assertEqual([m["pid"] for m in res["matched"]], [501])
-        self.assertTrue(any("pssuspend 501" in cmd for cmd in res["safe_plan_commands"]))
+        self.assertFalse(res_live["ok"])
+        self.assertFalse(res_live["supported"])
+        self.assertEqual([m["pid"] for m in res_live["matched"]], [501])
+        self.assertTrue(any("pssuspend 501" in cmd for cmd in res_live["safe_plan_commands"]))
+
+        # Dry-run on Windows returns ok=True, supported=False
+        res_dry = network.freeze_or_thaw_agents(
+            thaw=False,
+            dry_run=True,
+            platform_name="windows",
+            process_table=win_procs,
+            current_pid=40,
+        )
+        self.assertTrue(res_dry["ok"])
+        self.assertFalse(res_dry["supported"])
 
     def test_thaw_cli_refused_for_llm_caller(self) -> None:
         self.as_actor("codex")
@@ -405,29 +456,41 @@ class HardenAndPanicWiringTests(unittest.TestCase):
     def as_actor(self, actor: str) -> None:
         ancestry.detect_vendor = lambda *a, **k: actor
 
-    def test_harden_dry_run_linux_macos_and_windows(self) -> None:
-        lin = network.harden_state("/etc/agent-killswitch/state.json", dry_run=True, platform_name="linux")
+    def test_harden_dry_run_linux_macos_and_windows_default_system_paths_and_sids(self) -> None:
+        # Default target (None) uses system-owned root directories on POSIX and Windows!
+        lin = network.harden_state(None, dry_run=True, platform_name="linux")
         self.assertTrue(lin["ok"])
+        self.assertEqual(lin["state_file"], "/etc/agent-killswitch/state.json")
         self.assertIn(["chown", "root:root", "/etc/agent-killswitch"], lin["commands"])
         self.assertIn(["chmod", "0755", "/etc/agent-killswitch"], lin["commands"])
         self.assertIn(["chown", "root:root", "/etc/agent-killswitch/state.json"], lin["commands"])
         self.assertIn(["chmod", "0644", "/etc/agent-killswitch/state.json"], lin["commands"])
         self.assertTrue(len(lin["rollback_commands"]) >= 1)
 
-        mac = network.harden_state("/etc/agent-killswitch/state.json", dry_run=True, platform_name="macos")
+        mac = network.harden_state(None, dry_run=True, platform_name="macos")
         self.assertTrue(mac["ok"])
+        self.assertEqual(mac["state_file"], "/etc/agent-killswitch/state.json")
         self.assertIn(["chown", "root:wheel", "/etc/agent-killswitch/state.json"], mac["commands"])
 
-        win = network.harden_state(
-            r"C:\ProgramData\agent-killswitch\state.json",
-            dry_run=True,
-            platform_name="windows",
-        )
+        win = network.harden_state(None, dry_run=True, platform_name="windows")
         self.assertTrue(win["ok"])
+        self.assertEqual(win["state_file"], r"C:\ProgramData\agent-killswitch\state.json")
         joined_win = "\n".join(" ".join(c) for c in win["commands"])
         self.assertIn("icacls", joined_win)
-        self.assertIn("BUILTIN\\Administrators:(OI)(CI)F", joined_win)
-        self.assertIn("BUILTIN\\Users:(OI)(CI)RX", joined_win)
+        # Universal locale-independent Windows SIDs (NO English BUILTIN\Administrators!)
+        self.assertIn("*S-1-5-32-544:(OI)(CI)F", joined_win)
+        self.assertIn("*S-1-5-18:(OI)(CI)F", joined_win)
+        self.assertIn("*S-1-5-32-545:(OI)(CI)RX", joined_win)
+        self.assertNotIn("BUILTIN\\Administrators", joined_win)
+        self.assertNotIn("BUILTIN\\Users", joined_win)
+
+        # CLI `harden --dry-run --json` without --state uses system default (not AGENT_KILLSWITCH_STATE)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc_cli = core.main(["harden", "--dry-run", "--json"])
+        self.assertEqual(rc_cli, 0)
+        cli_payload = json.loads(out.getvalue())
+        self.assertEqual(cli_payload["state_file"], network.default_hardened_state_path())
 
         # Non-elevated live apply refuses cleanly
         unpriv = network.harden_state(self.state, dry_run=False, platform_name="linux", elevated=False)

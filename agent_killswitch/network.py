@@ -40,7 +40,7 @@ DEFAULT_LLM_HOSTS: tuple[str, ...] = (
     "api.openai.com",
     "generativelanguage.googleapis.com",
     "cloudcode-pa.googleapis.com",
-    "api.cursor.sh",
+    "api2.cursor.sh",
     "api.githubcopilot.com",
     "openrouter.ai",
     "api.x.ai",
@@ -208,7 +208,7 @@ def load_endpoints_file(path: str | Path) -> list[str]:
     """Reads additional LLM hostnames/IPs from a newline-delimited file."""
     target = Path(path)
     endpoints: list[str] = []
-    for raw_line in target.read_text(encoding="utf-8").splitlines():
+    for raw_line in target.read_text(encoding="utf-8-sig").splitlines():
         line = raw_line.split("#", 1)[0].strip()
         if not line:
             continue
@@ -348,11 +348,15 @@ def build_nftables_ruleset(
         lines.append(f"    ip daddr {{ {', '.join(allowed_ipv4)} }} accept")
     if allowed_ipv6:
         lines.append(f"    ip6 daddr {{ {', '.join(allowed_ipv6)} }} accept")
-    lines.append("    # Block outbound TCP 80/443 to LLM API provider IPs")
+    lines.append("    # Block outbound TCP and UDP 80/443 (HTTP/HTTPS/QUIC) to LLM API provider IPs")
     if blocked_ipv4:
-        lines.append(f"    ip daddr {{ {', '.join(blocked_ipv4)} }} tcp dport {{ 80, 443 }} reject with tcp reset")
+        lines.append(
+            f"    ip daddr {{ {', '.join(blocked_ipv4)} }} meta l4proto {{ tcp, udp }} th dport {{ 80, 443 }} reject"
+        )
     if blocked_ipv6:
-        lines.append(f"    ip6 daddr {{ {', '.join(blocked_ipv6)} }} tcp dport {{ 80, 443 }} reject with tcp reset")
+        lines.append(
+            f"    ip6 daddr {{ {', '.join(blocked_ipv6)} }} meta l4proto {{ tcp, udp }} th dport {{ 80, 443 }} reject"
+        )
     lines.extend(["  }", "}"])
     return "\n".join(lines) + "\n"
 
@@ -364,7 +368,7 @@ def build_iptables_commands(
     allowed_ipv4: Sequence[str],
     allowed_ipv6: Sequence[str],
 ) -> tuple[list[list[str]], list[list[str]]]:
-    """Builds dedicated `AGENT_KILLSWITCH_OUT` iptables/ip6tables commands and rollback."""
+    """Builds dedicated `AGENT_KILLSWITCH_OUT` iptables/ip6tables TCP+UDP commands and rollback."""
     apply_cmds: list[list[str]] = []
     rollback_cmds: list[list[str]] = []
 
@@ -400,6 +404,25 @@ def build_iptables_commands(
                     "REJECT",
                     "--reject-with",
                     "tcp-reset",
+                ]
+            )
+            apply_cmds.append(
+                [
+                    "iptables",
+                    "-A",
+                    IPTABLES_CHAIN_NAME,
+                    "-d",
+                    ip,
+                    "-p",
+                    "udp",
+                    "-m",
+                    "multiport",
+                    "--dports",
+                    "80,443",
+                    "-j",
+                    "REJECT",
+                    "--reject-with",
+                    "icmp-port-unreachable",
                 ]
             )
         apply_cmds.append(["iptables", "-I", "OUTPUT", "1", "-j", IPTABLES_CHAIN_NAME])
@@ -445,6 +468,25 @@ def build_iptables_commands(
                     "tcp-reset",
                 ]
             )
+            apply_cmds.append(
+                [
+                    "ip6tables",
+                    "-A",
+                    IPTABLES_CHAIN_NAME,
+                    "-d",
+                    ip,
+                    "-p",
+                    "udp",
+                    "-m",
+                    "multiport",
+                    "--dports",
+                    "80,443",
+                    "-j",
+                    "REJECT",
+                    "--reject-with",
+                    "icmp6-port-unreachable",
+                ]
+            )
         apply_cmds.append(["ip6tables", "-I", "OUTPUT", "1", "-j", IPTABLES_CHAIN_NAME])
         rollback_cmds.extend(
             [
@@ -461,93 +503,135 @@ def _chunked(items: Sequence[str], size: int) -> list[list[str]]:
     return [list(items[i : i + size]) for i in range(0, len(items), size)]
 
 
+def _windows_powershell_exe() -> str:
+    """Returns `pwsh` when installed, else `powershell`."""
+    return "pwsh" if shutil.which("pwsh") else "powershell"
+
+
+def windows_get_rules_command() -> list[str]:
+    """Locale-independent PowerShell command to list active AgentKillswitch_Block_* rules."""
+    return [
+        _windows_powershell_exe(),
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        (
+            f"Get-NetFirewallRule -DisplayName '{WINDOWS_RULE_PREFIX}*' "
+            "-ErrorAction SilentlyContinue | Select-Object -ExpandProperty DisplayName"
+        ),
+    ]
+
+
+def windows_remove_rules_command() -> list[str]:
+    """Locale-independent PowerShell command to remove all AgentKillswitch_Block_* rules."""
+    return [
+        _windows_powershell_exe(),
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        f"Remove-NetFirewallRule -DisplayName '{WINDOWS_RULE_PREFIX}*' -ErrorAction SilentlyContinue",
+    ]
+
+
 def build_windows_netsh_commands(
     *,
     blocked_ipv4: Sequence[str],
     blocked_ipv6: Sequence[str],
     block_binaries: Sequence[str] | None = None,
 ) -> tuple[list[list[str]], list[list[str]]]:
-    """Builds Windows `netsh advfirewall` outbound block rules prefixed `AgentKillswitch_Block_`."""
+    """Builds Windows Firewall TCP+UDP outbound block rules prefixed `AgentKillswitch_Block_`."""
     apply_cmds: list[list[str]] = []
-    rollback_cmds: list[list[str]] = []
 
     for idx, chunk in enumerate(_chunked(blocked_ipv4, 40), start=1):
-        rule_name = f"{WINDOWS_RULE_PREFIX}IPv4_{idx}"
-        apply_cmds.append(
-            [
-                "netsh",
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                f"name={rule_name}",
-                "dir=out",
-                "action=block",
-                "protocol=TCP",
-                "remoteport=80,443",
-                f"remoteip={','.join(chunk)}",
-                "enable=yes",
-            ]
-        )
-        rollback_cmds.append(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule_name}"])
+        for proto in ("TCP", "UDP"):
+            rule_name = f"{WINDOWS_RULE_PREFIX}IPv4_{proto}_{idx}"
+            apply_cmds.append(
+                [
+                    "netsh",
+                    "advfirewall",
+                    "firewall",
+                    "add",
+                    "rule",
+                    f"name={rule_name}",
+                    "dir=out",
+                    "action=block",
+                    f"protocol={proto}",
+                    "remoteport=80,443",
+                    f"remoteip={','.join(chunk)}",
+                    "enable=yes",
+                ]
+            )
 
     for idx, chunk in enumerate(_chunked(blocked_ipv6, 40), start=1):
-        rule_name = f"{WINDOWS_RULE_PREFIX}IPv6_{idx}"
-        apply_cmds.append(
-            [
-                "netsh",
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                f"name={rule_name}",
-                "dir=out",
-                "action=block",
-                "protocol=TCP",
-                "remoteport=80,443",
-                f"remoteip={','.join(chunk)}",
-                "enable=yes",
-            ]
-        )
-        rollback_cmds.append(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule_name}"])
+        for proto in ("TCP", "UDP"):
+            rule_name = f"{WINDOWS_RULE_PREFIX}IPv6_{proto}_{idx}"
+            apply_cmds.append(
+                [
+                    "netsh",
+                    "advfirewall",
+                    "firewall",
+                    "add",
+                    "rule",
+                    f"name={rule_name}",
+                    "dir=out",
+                    "action=block",
+                    f"protocol={proto}",
+                    "remoteport=80,443",
+                    f"remoteip={','.join(chunk)}",
+                    "enable=yes",
+                ]
+            )
 
     for idx, raw_bin in enumerate(block_binaries or (), start=1):
         clean_bin = raw_bin.strip()
         if not clean_bin or any(ch in clean_bin for ch in ("\r", "\n", '"')):
             raise ValueError(f"Invalid binary path for Windows firewall rule: {raw_bin!r}")
-        rule_name = f"{WINDOWS_RULE_PREFIX}Bin_{idx}"
-        apply_cmds.append(
-            [
-                "netsh",
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                f"name={rule_name}",
-                "dir=out",
-                "action=block",
-                f"program={clean_bin}",
-                "protocol=TCP",
-                "remoteport=80,443",
-                "enable=yes",
-            ]
-        )
-        rollback_cmds.append(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule_name}"])
+        for proto in ("TCP", "UDP"):
+            rule_name = f"{WINDOWS_RULE_PREFIX}Bin_{proto}_{idx}"
+            apply_cmds.append(
+                [
+                    "netsh",
+                    "advfirewall",
+                    "firewall",
+                    "add",
+                    "rule",
+                    f"name={rule_name}",
+                    "dir=out",
+                    "action=block",
+                    f"program={clean_bin}",
+                    f"protocol={proto}",
+                    "remoteport=80,443",
+                    "enable=yes",
+                ]
+            )
 
+    rollback_cmds = [windows_remove_rules_command()]
     return apply_cmds, rollback_cmds
 
 
-def parse_windows_rule_names(netsh_stdout: str) -> list[str]:
-    """Extracts active `AgentKillswitch_Block_*` rule names from `netsh ... show rule` output."""
+def parse_windows_rule_names(stdout: str) -> list[str]:
+    """Extracts active `AgentKillswitch_Block_*` rule names from PowerShell or netsh output.
+
+    Locale-independent: works directly with PowerShell `Get-NetFirewallRule |
+    Select-Object -ExpandProperty DisplayName` bare lines, and also supports
+    legacy `Rule Name: ...` output if encountered.
+    """
     names: list[str] = []
     seen: set[str] = set()
-    for line in netsh_stdout.splitlines():
-        match = _WINDOWS_RULE_LINE_RE.match(line)
-        if match:
-            name = match.group(1)
-            if name not in seen:
-                seen.add(name)
-                names.append(name)
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        name: str | None = None
+        if line.startswith(WINDOWS_RULE_PREFIX) and " " not in line:
+            name = line
+        else:
+            match = _WINDOWS_RULE_LINE_RE.match(raw_line)
+            if match:
+                name = match.group(1)
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
     return names
 
 
@@ -558,7 +642,7 @@ def build_macos_pf_ruleset(
     allowed_ipv4: Sequence[str],
     allowed_ipv6: Sequence[str],
 ) -> str:
-    """Builds a dedicated macOS `pf` anchor ruleset for `com.agent-killswitch/cutoff`."""
+    """Builds a dedicated macOS `pf` anchor ruleset for `com.agent-killswitch/cutoff` (TCP + UDP)."""
     all_allowed = [*allowed_ipv4, *allowed_ipv6]
     all_blocked = [*blocked_ipv4, *blocked_ipv6]
     lines = [
@@ -574,7 +658,7 @@ def build_macos_pf_ruleset(
         lines.append("pass out quick to <ak_allow>")
     if all_blocked:
         lines.append(f"table <ak_block> const {{ {', '.join(all_blocked)} }}")
-        lines.append("block return-rst out quick proto tcp to <ak_block> port { 80, 443 }")
+        lines.append("block return out quick proto { tcp, udp } to <ak_block> port { 80, 443 }")
     return "\n".join(lines) + "\n"
 
 
@@ -724,9 +808,7 @@ def net_cut(
         return plan
 
     if plat == "windows":
-        existing = net_status(platform_name="windows", runner=runner)
-        for rule_name in existing.active_rules:
-            runner(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule_name}"], None)
+        runner(windows_remove_rules_command(), None)
         for cmd in plan.commands:
             res = runner(cmd, None)
             if res.returncode != 0:
@@ -742,6 +824,9 @@ def net_cut(
         plan.ok = False
         plan.error = f"pfctl failed (rc={res.returncode}): {res.stderr.strip()}"
         return plan
+    # Best-effort kill existing states to blocked LLM endpoints so active streams sever immediately
+    for ip in (*blocked_v4, *blocked_v6):
+        runner(["pfctl", "-k", ip], None)
     plan.active = True
     return plan
 
@@ -773,18 +858,11 @@ def net_restore(
                 ["ip6tables", "-X", IPTABLES_CHAIN_NAME],
             ]
     elif plat == "windows":
-        plan.backend = "netsh"
+        plan.backend = "powershell-netfirewall"
         status = net_status(platform_name="windows", runner=runner)
         plan.active_rules = status.active_rules
-        if status.active_rules:
-            plan.commands = [
-                ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={name}"]
-                for name in status.active_rules
-            ]
-        else:
-            plan.commands = [
-                ["netsh", "advfirewall", "firewall", "show", "rule", "name=all", "dir=out"],
-            ]
+        plan.commands = [windows_remove_rules_command()]
+        if not status.active_rules:
             plan.warnings.append(f"No active {WINDOWS_RULE_PREFIX}* rules detected.")
     else:
         plan.backend = "pf"
@@ -820,12 +898,14 @@ def net_restore(
         return plan
 
     if plat == "windows":
-        for name in plan.active_rules:
-            res = runner(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={name}"], None)
-            if res.returncode != 0:
-                plan.ok = False
-                plan.error = f"netsh delete failed for {name} (rc={res.returncode}): {res.stderr.strip()}"
-                return plan
+        res = runner(plan.commands[0], None)
+        if res.returncode != 0:
+            plan.ok = False
+            plan.error = (
+                f"Remove-NetFirewallRule failed (rc={res.returncode}): "
+                f"{res.stderr.strip() or res.stdout.strip()}"
+            )
+            return plan
         plan.active = False
         return plan
 
@@ -871,8 +951,8 @@ def net_status(
         return plan
 
     if plat == "windows":
-        plan.backend = "netsh"
-        cmd = ["netsh", "advfirewall", "firewall", "show", "rule", "name=all", "dir=out"]
+        plan.backend = "powershell-netfirewall"
+        cmd = windows_get_rules_command()
         plan.commands = [cmd]
         res = runner(cmd, None)
         rules = parse_windows_rule_names(res.stdout) if res.returncode == 0 else []
@@ -1015,15 +1095,29 @@ def _ancestor_pids(records: Sequence[ProcessRecord], start_pid: int) -> set[int]
 
 
 def _classify_process_vendor(rec: ProcessRecord) -> str | None:
-    """Returns canonical LLM vendor for a process, or None for shells/terminals/non-agents."""
+    """Returns canonical LLM vendor for a process, matching executable/script names only.
+
+    Never substring-matches arbitrary CLI arguments (so `vim claude.md` or
+    `grep cursor notes.txt` will NEVER be mistaken for an AI agent).
+    """
     norm_name = rec.name.lower().strip()
     if norm_name in _PROTECTED_PROCESS_NAMES:
         return None
-    if norm_name in ancestry.POSIX_INTERPRETERS or norm_name in {"python.exe", "py.exe", "node.exe", "bun.exe"}:
-        try:
-            argv = shlex.split(rec.cmdline) if rec.cmdline else []
-        except ValueError:
-            argv = rec.cmdline.split()
+    if "killswitch" in norm_name:
+        return None
+
+    try:
+        argv = shlex.split(rec.cmdline) if rec.cmdline else []
+    except ValueError:
+        argv = rec.cmdline.split()
+
+    if norm_name in ancestry.POSIX_INTERPRETERS or norm_name in {
+        "python.exe",
+        "py.exe",
+        "node.exe",
+        "bun.exe",
+        "deno.exe",
+    }:
         interp = norm_name.removesuffix(".exe")
         if interp == "py":
             interp = "python"
@@ -1033,8 +1127,23 @@ def _classify_process_vendor(rec: ProcessRecord) -> str | None:
         lower_script = script.lower()
         if "killswitch" in lower_script or "pytest" in lower_script or "unittest" in lower_script:
             return None
-        return ancestry.match_llm_marker(lower_script, [os.path.basename(lower_script)])
-    return ancestry.match_llm_marker(f"{norm_name} {rec.cmdline.lower()}", [norm_name])
+        return ancestry.match_llm_marker(lower_script, [os.path.basename(lower_script.replace("\\", "/"))])
+
+    # Non-interpreter executable: inspect ONLY executable basename(s) and macOS .app bundle name.
+    candidates: list[str] = [norm_name]
+    exact_names: list[str] = [norm_name]
+    if argv:
+        argv0_norm = argv[0].replace("\\", "/").rstrip("/")
+        exe_base = os.path.basename(argv0_norm).lower()
+        if exe_base and "killswitch" in exe_base:
+            return None
+        if exe_base and exe_base not in exact_names:
+            exact_names.append(exe_base)
+            candidates.append(exe_base)
+        for segment in argv0_norm.split("/"):
+            if segment.lower().endswith(".app"):
+                candidates.append(segment.lower())
+    return ancestry.match_llm_marker(" ".join(candidates), exact_names)
 
 
 def find_agent_processes(
@@ -1045,22 +1154,24 @@ def find_agent_processes(
     platform_name: str | None = None,
     runner: CommandRunner = default_runner,
 ) -> list[ProcessRecord]:
-    """Finds running AI agent processes, excluding self, parent shells, and owner terminals."""
+    """Finds running AI agent processes (and POSIX descendants), excluding self & owner ancestors."""
     clean_vendor: str | None = None
     if vendor_filter is not None and vendor_filter.strip():
         clean_vendor = vendor_filter.strip().lower()
         if not _VENDOR_NAME_RE.fullmatch(clean_vendor):
             raise ValueError(f"Invalid vendor name {vendor_filter!r}")
 
+    plat = detect_platform(platform_name)
     records = (
         list(process_table)
         if process_table is not None
-        else list_processes(platform_name=platform_name, runner=runner)
+        else list_processes(platform_name=plat, runner=runner)
     )
     self_pid = os.getpid() if current_pid is None else current_pid
     protected_pids = _ancestor_pids(records, self_pid) | {0, 1, self_pid}
 
-    matched: list[ProcessRecord] = []
+    roots: list[ProcessRecord] = []
+    matched_pids: set[int] = set()
     for rec in records:
         if rec.pid in protected_pids:
             continue
@@ -1069,7 +1180,7 @@ def find_agent_processes(
             continue
         if clean_vendor and vendor != clean_vendor:
             continue
-        matched.append(
+        roots.append(
             ProcessRecord(
                 pid=rec.pid,
                 ppid=rec.ppid,
@@ -1078,6 +1189,34 @@ def find_agent_processes(
                 vendor=vendor,
             )
         )
+        matched_pids.add(rec.pid)
+
+    matched: list[ProcessRecord] = list(roots)
+
+    # On POSIX, also include child/descendant processes spawned by matched agents
+    # so freezing an agent halts its active subshells/builds too.
+    if plat != "windows" and roots:
+        children_by_ppid: dict[int, list[ProcessRecord]] = {}
+        for rec in records:
+            children_by_ppid.setdefault(rec.ppid, []).append(rec)
+        queue: list[tuple[int, str]] = [(r.pid, r.vendor) for r in roots]
+        while queue:
+            parent_pid, parent_vendor = queue.pop(0)
+            for child in children_by_ppid.get(parent_pid, ()):
+                if child.pid in protected_pids or child.pid in matched_pids:
+                    continue
+                matched_pids.add(child.pid)
+                matched.append(
+                    ProcessRecord(
+                        pid=child.pid,
+                        ppid=child.ppid,
+                        name=child.name,
+                        cmdline=child.cmdline,
+                        vendor=parent_vendor,
+                    )
+                )
+                queue.append((child.pid, parent_vendor))
+
     return sorted(matched, key=lambda r: (r.vendor, r.pid))
 
 
@@ -1109,7 +1248,7 @@ def freeze_or_thaw_agents(
             for rec in targets
         ]
         note = (
-            "Windows does not expose POSIX SIGSTOP/SIGCONT in Python stdlib. "
+            "Windows does not expose POSIX SIGSTOP/SIGCONT in Python stdlib (live freeze/thaw unsupported). "
             "Use Sysinternals `pssuspend` (`pssuspend <pid>` / `pssuspend -r <pid>`) "
             "or `Stop-Process -Id <pid>` from an interactive owner PowerShell 7 shell."
         )
@@ -1118,7 +1257,7 @@ def freeze_or_thaw_agents(
             "platform": plat,
             "supported": False,
             "dry_run": dry_run,
-            "ok": True,
+            "ok": bool(dry_run),
             "signal": "WINDOWS_PLAN_ONLY",
             "vendor_filter": vendor_filter,
             "matched": [rec.to_dict() for rec in targets],
@@ -1161,39 +1300,68 @@ def freeze_or_thaw_agents(
 # --------------------------------------------------------------------------- OS-level ACL hardening
 
 
+def default_hardened_state_path(platform_name: str | None = None) -> str:
+    """Returns the default system-owned hardened state path for the target OS."""
+    plat = detect_platform(platform_name)
+    if plat == "windows":
+        return r"C:\ProgramData\agent-killswitch\state.json"
+    return "/etc/agent-killswitch/state.json"
+
+
 def build_harden_plan(
-    state_file: str | Path,
+    state_file: str | Path | None = None,
     *,
     platform_name: str | None = None,
 ) -> dict[str, Any]:
-    """Builds OS-level read-only ACL hardening commands and rollback commands."""
+    """Builds OS-level read-only ACL hardening commands and rollback commands.
+
+    Defaults to a system-owned directory (`/etc/agent-killswitch/state.json` on
+    POSIX, `C:\\ProgramData\\agent-killswitch\\state.json` on Windows) so same-user
+    agents cannot bypass ACLs via `mv ~/.agent-killswitch` and user audit logging
+    in `~/.agent-killswitch/audit.jsonl` stays writable.
+    """
     plat = detect_platform(platform_name)
+    resolved_target = (
+        state_file
+        if state_file is not None and str(state_file).strip()
+        else default_hardened_state_path(plat)
+    )
     sf: PurePosixPath | PureWindowsPath = (
-        PureWindowsPath(state_file) if plat == "windows" else PurePosixPath(state_file)
+        PureWindowsPath(resolved_target) if plat == "windows" else PurePosixPath(resolved_target)
     )
     sd = sf.parent
     sf_str = str(sf)
     sd_str = str(sd)
+    warnings: list[str] = []
+
+    if ".agent-killswitch" in sf_str.lower():
+        warnings.append(
+            "Hardening inside a user-owned home directory can be bypassed by renaming the parent "
+            "folder (`mv ~/.agent-killswitch`) and may block audit.jsonl writes. Prefer "
+            f"`{default_hardened_state_path(plat)}`."
+        )
 
     if plat == "windows":
+        # Universal locale-independent well-known Windows SIDs:
+        # *S-1-5-32-544 = Administrators, *S-1-5-18 = SYSTEM, *S-1-5-32-545 = Users
         commands = [
             [
                 "icacls",
                 sd_str,
                 "/inheritance:r",
                 "/grant:r",
-                "BUILTIN\\Administrators:(OI)(CI)F",
-                "SYSTEM:(OI)(CI)F",
-                "BUILTIN\\Users:(OI)(CI)RX",
+                "*S-1-5-32-544:(OI)(CI)F",
+                "*S-1-5-18:(OI)(CI)F",
+                "*S-1-5-32-545:(OI)(CI)RX",
             ],
             [
                 "icacls",
                 sf_str,
                 "/inheritance:r",
                 "/grant:r",
-                "BUILTIN\\Administrators:F",
-                "SYSTEM:F",
-                "BUILTIN\\Users:RX",
+                "*S-1-5-32-544:F",
+                "*S-1-5-18:F",
+                "*S-1-5-32-545:RX",
             ],
         ]
         rollback = [
@@ -1222,11 +1390,12 @@ def build_harden_plan(
         "state_file": sf_str,
         "commands": commands,
         "rollback_commands": rollback,
+        "warnings": warnings,
     }
 
 
 def harden_state(
-    state_file: str | Path,
+    state_file: str | Path | None = None,
     *,
     dry_run: bool = False,
     platform_name: str | None = None,
@@ -1256,7 +1425,7 @@ def harden_state(
         )
         return plan
 
-    sf = Path(state_file)
+    sf = Path(plan["state_file"])
     sd = sf.parent
     sd.mkdir(parents=True, exist_ok=True)
 

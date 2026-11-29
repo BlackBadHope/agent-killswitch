@@ -272,7 +272,7 @@ def load_state(path: Path, *, create: bool = True) -> dict[str, Any]:
             save_state(path, state, "init")
         return state
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
             raise ValueError("invalid root")
         data.setdefault("master_panic", False)
@@ -298,6 +298,11 @@ def main(argv: list[str] | None = None) -> int:
     p_chk = sub.add_parser("check")
     p_chk.add_argument("--action", default="any")
     p_chk.add_argument("--target", default="")
+    p_chk.add_argument(
+        "--hook-format",
+        choices=("none", "claude", "cursor", "codex", "gemini", "antigravity"),
+        default="none",
+    )
     p_pan = sub.add_parser("panic")
     p_pan.add_argument("--reason", default="Emergency panic")
     p_res = sub.add_parser("resume")
@@ -320,25 +325,33 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "check":
+        def _refuse(reason_code: str, msg: str) -> int:
+            log_event("block", {"caller": caller, "action": args.action, "reason": reason_code})
+            fmt = getattr(args, "hook_format", "none")
+            if fmt != "none":
+                if fmt == "antigravity":
+                    payload = {"decision": "deny", "reason": msg}
+                elif fmt == "cursor":
+                    payload = {"continue": False, "permission": "deny", "userMessage": msg}
+                else:
+                    payload = {"decision": "block", "reason": msg}
+                print(json.dumps(payload, separators=(",", ":")))
+                print(msg, file=sys.stderr)
+                return 2
+            print(msg, file=sys.stderr)
+            return EXIT_REFUSED
+
         if caller == "owner":
             return EXIT_ALLOWED
         if state.get("master_panic"):
-            log_event("block", {"caller": caller, "action": args.action, "reason": "master_panic"})
-            print("REFUSED: MASTER PANIC ACTIVE", file=sys.stderr)
-            return EXIT_REFUSED
+            return _refuse("master_panic", "REFUSED: MASTER PANIC ACTIVE")
         if caller == "unknown_llm":
-            log_event("block", {"caller": caller, "action": args.action, "reason": "unknown_llm"})
-            print("REFUSED: UNKNOWN_LLM caller ancestry", file=sys.stderr)
-            return EXIT_REFUSED
+            return _refuse("unknown_llm", "REFUSED: UNKNOWN_LLM caller ancestry")
         vinfo = state.get("vendors", {}).get(caller, {"enabled": True})
         if not vinfo.get("enabled", True):
-            log_event("block", {"caller": caller, "action": args.action, "reason": "vendor_disabled"})
-            print(f"REFUSED: vendor '{caller}' disabled", file=sys.stderr)
-            return EXIT_REFUSED
+            return _refuse("vendor_disabled", f"REFUSED: vendor '{caller}' disabled")
         if args.action in state.get("scopes", {}) and not state["scopes"][args.action]:
-            log_event("block", {"caller": caller, "action": args.action, "reason": "scope_disabled"})
-            print(f"REFUSED: scope '{args.action}' disabled", file=sys.stderr)
-            return EXIT_REFUSED
+            return _refuse("scope_disabled", f"REFUSED: scope '{args.action}' disabled")
         return EXIT_ALLOWED
 
     if args.cmd == "panic":

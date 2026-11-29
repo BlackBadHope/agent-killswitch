@@ -193,9 +193,13 @@ class PosixAndMacOSAncestryTests(BaseTestCase):
 
 class PolicyAndAdminTests(BaseTestCase):
     def ns(self, **kw) -> argparse.Namespace:
-        return argparse.Namespace(state=None, reason=None, **kw)
+        defaults = {"state": None, "reason": None}
+        defaults.update(kw)
+        return argparse.Namespace(**defaults)
 
     def test_evaluation_matrix(self) -> None:
+        self.as_actor("owner")
+
         def ok(vendor: str, action: str = "ssh") -> bool:
             return core.is_allowed(vendor=vendor, action=action, state_file=self.state)[0]
 
@@ -223,9 +227,18 @@ class PolicyAndAdminTests(BaseTestCase):
         self.assertTrue(ok("owner"))
 
     def test_corrupt_state_fails_closed(self) -> None:
+        self.as_actor("owner")
         self.state.write_text("{corrupt json", encoding="utf-8")
         self.assertFalse(core.is_allowed(vendor="claude", state_file=self.state)[0])
         self.assertTrue(core.is_allowed(vendor="owner", state_file=self.state)[0])
+
+    def test_utf8_bom_state_json_loads_cleanly(self) -> None:
+        self.as_actor("claude")
+        state = core.init_state()
+        self.state.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8-sig")
+        self.assertTrue(self.state.read_bytes().startswith(b"\xef\xbb\xbf"))
+        allowed, _ = core.is_allowed(state_file=self.state)
+        self.assertTrue(allowed)
 
     def test_llm_can_tighten_but_never_restore(self) -> None:
         self.as_actor("claude")
@@ -254,22 +267,74 @@ class PolicyAndAdminTests(BaseTestCase):
         self.assertFalse(state["master_panic"])
         self.assertTrue(state["vendors"]["cursor"]["enabled"])
 
-    def test_vendor_name_validation_and_owner_spoof_blocked(self) -> None:
+    def test_vendor_name_validation_and_spoofing_blocked(self) -> None:
         self.as_actor("owner")
         self.assertEqual(core.cmd_set_vendor(self.ns(vendor="x; rm -rf /"), False), 2)
 
+        # Disable claude & antigravity while leaving codex enabled
+        self.assertEqual(core.cmd_set_vendor(self.ns(vendor="claude"), False), 0)
+        self.assertEqual(core.cmd_set_vendor(self.ns(vendor="antigravity"), False), 0)
+
+        # [P1-6] Detected claude CANNOT pass --vendor codex to bypass its own killswitch!
         self.as_actor("claude")
-        core.cmd_panic(self.ns())
-        args = argparse.Namespace(
-            state=None,
-            vendor="owner",
-            action="deploy",
-            target="prod",
-            match_blocked=False,
-            verbose=False,
-            also_state=None,
-        )
-        self.assertEqual(core.cmd_check(args), core.EXIT_REFUSED)
+        self.assertEqual(core.main(["check", "--vendor", "codex"]), core.EXIT_REFUSED)
+        self.assertEqual(core.main(["check", "--vendor", "owner"]), core.EXIT_REFUSED)
+
+        # Detected antigravity CANNOT pass vendor="codex" in Python API either!
+        self.as_actor("antigravity")
+        allowed_agy, reason_agy = core.is_allowed(vendor="codex", state_file=self.state)
+        self.assertFalse(allowed_agy)
+        self.assertIn("antigravity", reason_agy)
+
+        # unknown_llm CANNOT spoof owner!
+        self.as_actor("unknown_llm")
+        self.assertFalse(core.is_allowed(vendor="owner", state_file=self.state)[0])
+
+        # owner CAN still test a vendor policy explicitly via --vendor
+        self.as_actor("owner")
+        self.assertEqual(core.main(["check", "--vendor", "claude"]), core.EXIT_REFUSED)
+        self.assertEqual(core.main(["check", "--vendor", "codex"]), core.EXIT_ALLOWED)
+
+    def test_check_hook_formats_emit_exit_2_and_exact_vendor_json(self) -> None:
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        self.as_actor("claude")
+        core.cmd_panic(self.ns(reason="redteam test"))
+
+        # Default --hook-format none preserves EXIT_REFUSED = 3
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc_none = core.main(["check"])
+        self.assertEqual(rc_none, core.EXIT_REFUSED)
+        self.assertEqual(out.getvalue().strip(), "")
+
+        # Vendor hook formats exit with 2 and emit exact vendor blocking JSON on stdout
+        for fmt in ("claude", "codex", "gemini"):
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = core.main(["check", "--hook-format", fmt])
+            self.assertEqual(rc, core.EXIT_HOOK_BLOCK)
+            data = json.loads(out.getvalue().strip())
+            self.assertEqual(data["decision"], "block")
+            self.assertIn("MASTER PANIC", data["reason"])
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc_agy = core.main(["check", "--hook-format", "antigravity"])
+        self.assertEqual(rc_agy, core.EXIT_HOOK_BLOCK)
+        agy_data = json.loads(out.getvalue().strip())
+        self.assertEqual(agy_data["decision"], "deny")
+        self.assertIn("MASTER PANIC", agy_data["reason"])
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc_cur = core.main(["check", "--hook-format", "cursor"])
+        self.assertEqual(rc_cur, core.EXIT_HOOK_BLOCK)
+        cur_data = json.loads(out.getvalue().strip())
+        self.assertIs(cur_data["continue"], False)
+        self.assertEqual(cur_data["permission"], "deny")
+        self.assertIn("MASTER PANIC", cur_data["userMessage"])
 
 
 class DashboardTests(BaseTestCase):
@@ -372,6 +437,19 @@ class AgensiStandaloneGateTests(BaseTestCase):
             check=False,
         )
         self.assertEqual(res_check.returncode, 3)
+
+        res_hook = subprocess.run(
+            [sys.executable, str(AGENSI_SCRIPT), "check", "--hook-format", "cursor"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(res_hook.returncode, 2)
+        hook_payload = json.loads(res_hook.stdout.strip())
+        self.assertIs(hook_payload["continue"], False)
+        self.assertEqual(hook_payload["permission"], "deny")
 
     def test_agensi_ssh_interactive_vs_noninteractive(self) -> None:
         import importlib.util

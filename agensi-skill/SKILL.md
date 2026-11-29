@@ -44,4 +44,4 @@ Run the bundled `scripts/killswitch_gate.py` script (Python 3.10+ stdlib only, z
 
 - This local gate is cooperative when the state file (`~/.agent-killswitch/state.json`, or `AGENT_KILLSWITCH_STATE`) is writable by the same OS user.
 - For hard enforcement against a compromised local process, make the state file writable only by an elevated/root account or pair it with an external server-side token revocation / Cloud Control Plane.
-- For the full multi-module package with localhost Web UI dashboard, install `agent-killswitch` from the creator's profile.
+- For the full multi-module package with localhost Web UI dashboard, Cloud PANIC sync, 1-command hook installer, and OS network/ACL cutoff, install `integrity-killswitch` (CLI command `agent-killswitch`, GitHub repo `BlackBadHope/agent-killswitch` — do NOT install the unrelated third-party `agent-killswitch` package on PyPI).

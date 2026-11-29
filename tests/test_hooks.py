@@ -5,10 +5,12 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from agent_killswitch import ancestry, core, hooks
 
@@ -47,49 +49,185 @@ class HookInstallerTests(unittest.TestCase):
             rc = core.main(argv)
         return rc, out.getvalue(), err.getvalue()
 
-    def test_install_all_fresh_dry_run_and_apply_idempotent(self) -> None:
+    def test_install_all_5_clients_exact_schemas_and_idempotency(self) -> None:
         self.as_actor("owner")
-        # Dry-run creates zero files
-        rc, out, _ = self._run_cli(["install-hooks", "--all", "--home", str(self.home), "--dry-run", "--json"])
-        self.assertEqual(rc, 0)
-        payload = json.loads(out)
-        self.assertTrue(payload["dry_run"])
-        self.assertEqual(len(payload["results"]), 4)
-        for item in payload["results"]:
-            self.assertEqual(item["status"], "would_install")
-            self.assertFalse(Path(item["path"]).exists())
+        missing_hardened = Path(self.tmp.name) / "no-such-hardened-state.json"
+        with (
+            mock.patch.object(hooks.shutil, "which", return_value="/usr/local/bin/agent-killswitch"),
+            mock.patch.object(hooks, "default_hardened_state_file", return_value=missing_hardened),
+        ):
+            # Dry-run creates zero files
+            rc, out, _ = self._run_cli(["install-hooks", "--all", "--home", str(self.home), "--dry-run", "--json"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(out)
+            self.assertTrue(payload["dry_run"])
+            self.assertEqual(len(payload["results"]), 5)
+            for item in payload["results"]:
+                self.assertEqual(item["status"], "would_install")
+                self.assertFalse(Path(item["path"]).exists())
 
-        # Real install across all 4 clients
-        rc, out, _ = self._run_cli(["install-hooks", "--all", "--home", str(self.home), "--json"])
+            # Real install across all 5 clients
+            rc, out, _ = self._run_cli(["install-hooks", "--all", "--home", str(self.home), "--json"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(out)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(
+                {r["target"] for r in payload["results"]},
+                {"claude", "codex", "cursor", "gemini", "antigravity"},
+            )
+            for item in payload["results"]:
+                self.assertEqual(item["status"], "installed")
+                self.assertIsNone(item["backup"])
+                self.assertTrue(Path(item["path"]).is_file())
+
+            # Claude: ~/.claude/settings.json -> hooks.PreToolUse (matcher ".*")
+            claude_cfg = json.loads((self.home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(claude_cfg["hooks"]["PreToolUse"][0]["matcher"], ".*")
+            self.assertEqual(
+                claude_cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+                "agent-killswitch check --hook-format claude",
+            )
+
+            # Codex: ~/.codex/hooks.json -> hooks.PreToolUse (matcher ".*")
+            codex_cfg = json.loads((self.home / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(codex_cfg["hooks"]["PreToolUse"][0]["matcher"], ".*")
+            self.assertEqual(
+                codex_cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+                "agent-killswitch check --hook-format codex",
+            )
+
+            # Gemini CLI: ~/.gemini/settings.json -> hooks.BeforeTool (matcher ".*")
+            gemini_cfg = json.loads((self.home / ".gemini" / "settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(gemini_cfg["hooks"]["BeforeTool"][0]["matcher"], ".*")
+            self.assertEqual(
+                gemini_cfg["hooks"]["BeforeTool"][0]["hooks"][0]["command"],
+                "agent-killswitch check --hook-format gemini",
+            )
+
+            # Antigravity: ~/.gemini/config/hooks.json -> top-level "agent-killswitch": {"PreToolUse": [...]}
+            agy_cfg = json.loads((self.home / ".gemini" / "config" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertIn("agent-killswitch", agy_cfg)
+            self.assertEqual(agy_cfg["agent-killswitch"]["PreToolUse"][0]["matcher"], ".*")
+            self.assertEqual(
+                agy_cfg["agent-killswitch"]["PreToolUse"][0]["hooks"][0]["command"],
+                "agent-killswitch check --hook-format antigravity",
+            )
+
+            # Cursor: ~/.cursor/hooks.json -> camelCase preToolUse, beforeShellExecution, beforeMCPExecution
+            cursor_cfg = json.loads((self.home / ".cursor" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(cursor_cfg["version"], 1)
+            self.assertNotIn("PreToolUse", cursor_cfg["hooks"])
+            self.assertEqual(
+                cursor_cfg["hooks"]["preToolUse"][0],
+                {
+                    "matcher": ".*",
+                    "command": "agent-killswitch check --hook-format cursor",
+                    "failClosed": True,
+                },
+            )
+            self.assertEqual(
+                cursor_cfg["hooks"]["beforeShellExecution"][0],
+                {
+                    "command": "agent-killswitch check --hook-format cursor",
+                    "failClosed": True,
+                },
+            )
+            self.assertEqual(
+                cursor_cfg["hooks"]["beforeMCPExecution"][0],
+                {
+                    "command": "agent-killswitch check --hook-format cursor",
+                    "failClosed": True,
+                },
+            )
+
+            # Second run is strictly idempotent: unchanged and NO .bak created
+            rc2, out2, _ = self._run_cli(["install-hooks", "--all", "--home", str(self.home), "--json"])
+            self.assertEqual(rc2, 0)
+            payload2 = json.loads(out2)
+            for item in payload2["results"]:
+                self.assertEqual(item["status"], "unchanged")
+                self.assertFalse(item["changed"])
+                self.assertIsNone(item["backup"])
+            self.assertEqual(list(self.home.rglob("*.bak")), [])
+
+    def test_dynamic_executable_fallback_and_auto_hardened_state(self) -> None:
+        hardened = Path(self.tmp.name) / "hardened_state.json"
+        hardened.write_text("{}", encoding="utf-8")
+
+        # When agent-killswitch is NOT on PATH, uses sys.executable -m agent_killswitch
+        with (
+            mock.patch.object(hooks.shutil, "which", return_value=None),
+            mock.patch.object(hooks, "default_hardened_state_file", return_value=hardened),
+        ):
+            cmd = hooks.build_hook_command("claude")
+            self.assertTrue(cmd.startswith(f'"{sys.executable}" -m agent_killswitch'))
+            self.assertIn(f'--state "{hardened}"', cmd)
+            self.assertIn("check --hook-format claude", cmd)
+            self.assertTrue(hooks.is_killswitch_command(cmd))
+
+        # When agent-killswitch IS on PATH and hardened does not exist
+        missing = Path(self.tmp.name) / "absent.json"
+        with (
+            mock.patch.object(hooks.shutil, "which", return_value="/usr/bin/agent-killswitch"),
+            mock.patch.object(hooks, "default_hardened_state_file", return_value=missing),
+        ):
+            cmd2 = hooks.build_hook_command("gemini", "/etc/agent-killswitch/state.json")
+            self.assertEqual(
+                cmd2,
+                'agent-killswitch --state "/etc/agent-killswitch/state.json" check --hook-format gemini',
+            )
+
+    def test_utf8_bom_json_files_parsed_cleanly(self) -> None:
+        self.as_actor("owner")
+        # Write UTF-8 BOM encoded files (common on Windows PowerShell 5.1)
+        claude_path = self.home / ".claude" / "settings.json"
+        claude_path.parent.mkdir(parents=True, exist_ok=True)
+        claude_path.write_text(json.dumps({"theme": "light"}) + "\n", encoding="utf-8-sig")
+
+        agy_path = self.home / ".gemini" / "config" / "hooks.json"
+        agy_path.parent.mkdir(parents=True, exist_ok=True)
+        agy_path.write_text(
+            json.dumps({"other-pack": {"PreToolUse": [{"matcher": ".*", "hooks": []}]}}) + "\n",
+            encoding="utf-8-sig",
+        )
+
+        # Verify BOM actually written
+        self.assertTrue(claude_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+        self.assertTrue(agy_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+
+        rc, out, _ = self._run_cli(["install-hooks", "--claude", "--antigravity", "--home", str(self.home), "--json"])
         self.assertEqual(rc, 0)
         payload = json.loads(out)
         self.assertTrue(payload["ok"])
-        self.assertEqual({r["target"] for r in payload["results"]}, {"claude", "codex", "cursor", "antigravity"})
-        for item in payload["results"]:
-            self.assertEqual(item["status"], "installed")
-            self.assertIsNone(item["backup"])
-            self.assertTrue(Path(item["path"]).is_file())
+        self.assertEqual(json.loads(claude_path.read_text(encoding="utf-8"))["theme"], "light")
+        agy_after = json.loads(agy_path.read_text(encoding="utf-8"))
+        self.assertIn("other-pack", agy_after)
+        self.assertIn("agent-killswitch", agy_after)
 
-        # Verify Cursor has both beforeShellExecution and PreToolUse
-        cursor_cfg = json.loads((self.home / ".cursor" / "hooks.json").read_text(encoding="utf-8"))
-        self.assertEqual(cursor_cfg["version"], 1)
-        self.assertEqual(cursor_cfg["hooks"]["beforeShellExecution"][0]["command"], "agent-killswitch check")
-        self.assertEqual(cursor_cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "agent-killswitch check")
+        # Uninstall antigravity preserves other-pack
+        rc_un, _, _ = self._run_cli(["uninstall-hooks", "--antigravity", "--home", str(self.home)])
+        self.assertEqual(rc_un, 0)
+        agy_restored = json.loads(agy_path.read_text(encoding="utf-8"))
+        self.assertIn("other-pack", agy_restored)
+        self.assertNotIn("agent-killswitch", agy_restored)
 
-        # Verify Claude, Antigravity, Codex paths
-        for rel in (".claude/settings.json", ".gemini/settings.json", ".codex/hooks.json"):
-            cfg = json.loads((self.home / rel).read_text(encoding="utf-8"))
-            self.assertEqual(cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "agent-killswitch check")
+    def test_gemini_flag_install_and_clean_uninstall(self) -> None:
+        self.as_actor("owner")
+        gemini_path = self.home / ".gemini" / "settings.json"
+        gemini_path.parent.mkdir(parents=True, exist_ok=True)
+        existing = {"selectedAuthType": "oauth", "hooks": {"AfterTool": [{"matcher": ".*", "hooks": []}]}}
+        gemini_path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
 
-        # Second run is strictly idempotent: unchanged and NO .bak created
-        rc2, out2, _ = self._run_cli(["install-hooks", "--all", "--home", str(self.home), "--json"])
-        self.assertEqual(rc2, 0)
-        payload2 = json.loads(out2)
-        for item in payload2["results"]:
-            self.assertEqual(item["status"], "unchanged")
-            self.assertFalse(item["changed"])
-            self.assertIsNone(item["backup"])
-        self.assertEqual(list(self.home.rglob("*.bak")), [])
+        rc, out, _ = self._run_cli(["install-hooks", "--gemini", "--home", str(self.home), "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["results"][0]["target"], "gemini")
+        patched = json.loads(gemini_path.read_text(encoding="utf-8"))
+        self.assertIn("BeforeTool", patched["hooks"])
+        self.assertIn("AfterTool", patched["hooks"])
+
+        rc_un, _, _ = self._run_cli(["uninstall-hooks", "--gemini", "--home", str(self.home)])
+        self.assertEqual(rc_un, 0)
+        self.assertEqual(json.loads(gemini_path.read_text(encoding="utf-8")), existing)
 
     def test_preserves_unrelated_settings_and_hooks_with_backup_and_clean_uninstall(self) -> None:
         self.as_actor("owner")
@@ -129,7 +267,10 @@ class HookInstallerTests(unittest.TestCase):
         self.assertEqual(patched["permissions"], {"allow": ["Read"]})
         self.assertEqual(len(patched["hooks"]["PostToolUse"]), 1)
         self.assertEqual(len(patched["hooks"]["PreToolUse"]), 2)
-        self.assertIn(f'--state "{custom_state}" check', patched["hooks"]["PreToolUse"][1]["hooks"][0]["command"])
+        self.assertIn(
+            f'--state "{custom_state}" check --hook-format claude',
+            patched["hooks"]["PreToolUse"][1]["hooks"][0]["command"],
+        )
 
         # Updating --state updates in place rather than duplicating
         rc_upd, out_upd, _ = self._run_cli(
@@ -181,7 +322,9 @@ class HookInstallerTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         installed = json.loads(cursor_path.read_text(encoding="utf-8"))
         self.assertEqual(len(installed["hooks"]["beforeShellExecution"]), 2)
-        self.assertIn("PreToolUse", installed["hooks"])
+        self.assertIn("preToolUse", installed["hooks"])
+        self.assertIn("beforeMCPExecution", installed["hooks"])
+        self.assertTrue(installed["hooks"]["beforeShellExecution"][1]["failClosed"])
 
         # Uninstall via --uninstall alias on install-hooks
         rc_u, _, _ = self._run_cli(["install-hooks", "--cursor", "--uninstall", "--home", str(self.home)])
