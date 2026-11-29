@@ -412,6 +412,21 @@ class AgensiStandaloneGateTests(BaseTestCase):
         # Must NOT false-positive on words containing 'agy' like 'strategy'
         self.assertIsNone(ancestry.match_llm_marker("python strategy.py bash", ["python", "bash"]))
 
+    def test_agensi_status_json_is_zero_write(self) -> None:
+        fresh_state = self.state.with_name("fresh_zero_write_state.json")
+        self.assertFalse(fresh_state.exists())
+        res = subprocess.run(
+            [sys.executable, str(AGENSI_SCRIPT), "--state", str(fresh_state), "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertFalse(payload["master_panic"])
+        self.assertFalse(fresh_state.exists(), "status --json must remain strictly zero-write")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
