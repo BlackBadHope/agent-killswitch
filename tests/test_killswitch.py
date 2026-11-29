@@ -204,9 +204,11 @@ class PolicyAndAdminTests(BaseTestCase):
             return core.is_allowed(vendor=vendor, action=action, state_file=self.state)[0]
 
         self.assertTrue(ok("claude"))
+        self.assertTrue(ok("cline"))
         self.assertTrue(ok("service"))
         self.assertFalse(ok("unknown_llm"))
         self.assertFalse(ok("unregistered-vendor"))
+        self.assertTrue(set(ancestry.KNOWN_VENDORS).issubset(core.DEFAULT_VENDORS))
 
         state = core.load_state(self.state)
         state["vendors"]["claude"]["enabled"] = False
@@ -294,6 +296,66 @@ class PolicyAndAdminTests(BaseTestCase):
         self.as_actor("owner")
         self.assertEqual(core.main(["check", "--vendor", "claude"]), core.EXIT_REFUSED)
         self.assertEqual(core.main(["check", "--vendor", "codex"]), core.EXIT_ALLOWED)
+
+    def test_cline_detected_caller_allowed_out_of_the_box(self) -> None:
+        self.as_actor("cline")
+        allowed, reason = core.is_allowed(action="ssh", state_file=self.state)
+        self.assertTrue(allowed, reason)
+
+    def test_tmp_cleaned_on_replace_failure(self) -> None:
+        from unittest import mock
+
+        state = core.init_state()
+        with (
+            mock.patch.object(core, "_atomic_replace", side_effect=PermissionError("locked")),
+            self.assertRaises(PermissionError),
+        ):
+            core.save_state(self.state, state, actor="test")
+        leftover_tmps = list(self.dir.glob("*.tmp"))
+        self.assertEqual(leftover_tmps, [])
+
+    def test_16_process_parallel_concurrency_stress(self) -> None:
+        # Pre-initialize state file and launch 16 parallel CLI subprocesses simultaneously:
+        # 8 disabling distinct vendors (v0..v7) + 8 disabling distinct scopes (s0..s7).
+        core.load_state(self.state, create_if_missing=True)
+        env = dict(os.environ)
+        env["AGENT_KILLSWITCH_STATE"] = str(self.state)
+        env["AGENT_KILLSWITCH_LOG"] = str(self.log)
+        env["LLM_VENDOR"] = "claude"
+        env["PYTHONPATH"] = str(REPO_ROOT)
+
+        cmds: list[list[str]] = []
+        for idx in range(8):
+            cmds.append([sys.executable, "-m", "agent_killswitch", "--state", str(self.state), "off", f"v{idx}"])
+            cmds.append([sys.executable, "-m", "agent_killswitch", "--state", str(self.state), "scope-off", f"s{idx}"])
+
+        procs = [
+            subprocess.Popen(
+                cmd,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for cmd in cmds
+        ]
+        results = [(p.communicate(timeout=30), p.returncode) for p in procs]
+        failures = [(idx, rc, err) for idx, ((_out, err), rc) in enumerate(results) if rc != 0]
+        self.assertEqual(failures, [], f"Concurrent CLI crashes detected: {failures}")
+
+        # Zero orphaned .tmp files
+        leftover_tmps = list(self.dir.glob("*.tmp"))
+        self.assertEqual(leftover_tmps, [], f"Orphaned .tmp files leaked: {leftover_tmps}")
+
+        # 100% of all 16 vendor & scope updates preserved
+        final_state = self.read_state()
+        for idx in range(8):
+            v_key = f"v{idx}"
+            s_key = f"s{idx}"
+            self.assertIn(v_key, final_state["vendors"], f"Lost vendor update: {v_key}")
+            self.assertIs(final_state["vendors"][v_key]["enabled"], False, f"Vendor {v_key} not disabled")
+            self.assertIn(s_key, final_state["scopes"], f"Lost scope update: {s_key}")
+            self.assertIs(final_state["scopes"][s_key], False, f"Scope {s_key} not disabled")
 
     def test_check_hook_formats_emit_exit_2_and_exact_vendor_json(self) -> None:
         import io

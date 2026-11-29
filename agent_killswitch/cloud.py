@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
-import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,10 +22,16 @@ from typing import Any
 DEFAULT_CLOUD_URL = "https://integrity.subnet.zp.ua"
 DEFAULT_CLOUD_TIMEOUT = 3.0
 DEFAULT_CLOUD_TTL = 15.0
+DEFAULT_CLOUD_BACKOFF = 30.0
+MAX_CLOUD_RESPONSE_BYTES = 1024 * 1024
 USER_AGENT = "integrity-harness-cli/1.2"
 CLOUD_CACHE_SCHEMA = "agent-killswitch-cloud-cache/v1"
 
 CloudFetcher = Callable[[str, str, float], dict[str, Any]]
+
+
+class CorruptCloudCacheError(ValueError):
+    """Raised when an existing cloud_cache.json file is corrupt or malformed."""
 
 
 def _utc_now() -> str:
@@ -33,8 +39,13 @@ def _utc_now() -> str:
 
 
 def resolve_cloud_url(cloud_url: str | None = None, *, default_if_empty: bool = False) -> str | None:
-    """Resolves cloud base URL from CLI argument or `INTEGRITY_CLOUD_URL`."""
-    raw = (cloud_url or os.environ.get("INTEGRITY_CLOUD_URL") or "").strip()
+    """Resolves cloud base URL from CLI argument, `INTEGRITY_CLOUD_URL`, or `INTEGRITY_BASE_URL`."""
+    raw = (
+        cloud_url
+        or os.environ.get("INTEGRITY_CLOUD_URL")
+        or os.environ.get("INTEGRITY_BASE_URL")
+        or ""
+    ).strip()
     if not raw:
         return DEFAULT_CLOUD_URL if default_if_empty else None
     clean = raw.rstrip("/")
@@ -62,6 +73,19 @@ def resolve_cloud_ttl(ttl: float | None = None) -> float:
         return DEFAULT_CLOUD_TTL
 
 
+def resolve_cloud_backoff(backoff: float | None = None) -> float:
+    """Resolves negative-cache backoff in seconds from argument or `INTEGRITY_CLOUD_BACKOFF` (default 30s)."""
+    if backoff is not None:
+        return max(0.0, float(backoff))
+    raw = (os.environ.get("INTEGRITY_CLOUD_BACKOFF") or "").strip()
+    if not raw:
+        return DEFAULT_CLOUD_BACKOFF
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return DEFAULT_CLOUD_BACKOFF
+
+
 def cloud_cache_path(state_file: Path) -> Path:
     """Returns local cache file path for cloud killswitch state."""
     override = (os.environ.get("AGENT_KILLSWITCH_CLOUD_CACHE") or "").strip()
@@ -74,8 +98,23 @@ def _fallback_cache_path() -> Path:
     return Path.home() / ".agent-killswitch" / "cloud_cache.json"
 
 
-def load_cloud_cache(state_file: Path) -> dict[str, Any] | None:
-    """Reads cached remote killswitch state if present and valid."""
+def _is_valid_cache_payload(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    state = data.get("state")
+    if isinstance(state, dict):
+        return True
+    return state is None and isinstance(data.get("last_error_utc"), str)
+
+
+def load_cloud_cache(state_file: Path, *, raise_on_corrupt: bool = False) -> dict[str, Any] | None:
+    """Reads cached remote killswitch state if present and valid.
+
+    Emits an explicit stderr warning if an existing cache file is corrupt or malformed,
+    and raises `CorruptCloudCacheError` when `raise_on_corrupt=True`.
+    """
+    from . import core
+
     primary = cloud_cache_path(state_file)
     candidates = [primary]
     # Only fall back to ~/.agent-killswitch/cloud_cache.json when state_file lives
@@ -84,23 +123,39 @@ def load_cloud_cache(state_file: Path) -> dict[str, Any] | None:
         fallback = _fallback_cache_path()
         if fallback not in candidates:
             candidates.append(fallback)
+    corrupt_exc: CorruptCloudCacheError | None = None
     for path in candidates:
         if not path.is_file():
             continue
         try:
-            data = json.loads(path.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
+            raw_text = core._read_text_retry(path)
+        except OSError as exc:
+            print(f"agent-killswitch: warning: unreadable cloud cache at {path}: {exc}", file=sys.stderr)
+            corrupt_exc = CorruptCloudCacheError(f"Unreadable cloud cache at {path}: {exc}")
             continue
-        if isinstance(data, dict) and isinstance(data.get("state"), dict):
+        try:
+            data = json.loads(raw_text)
+        except ValueError as exc:
+            print(f"agent-killswitch: warning: corrupt cloud cache at {path}: {exc}", file=sys.stderr)
+            corrupt_exc = CorruptCloudCacheError(f"Corrupt JSON in cloud cache at {path}: {exc}")
+            continue
+        if _is_valid_cache_payload(data):
             return data
+        print(
+            f"agent-killswitch: warning: malformed cloud cache at {path}: missing valid 'state' or backoff metadata",
+            file=sys.stderr,
+        )
+        corrupt_exc = CorruptCloudCacheError(f"Malformed cloud cache at {path}")
+    if raise_on_corrupt and corrupt_exc is not None:
+        raise corrupt_exc
     return None
 
 
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    from . import core
+
+    with core.state_lock(path):
+        core._write_json_atomic(path, data)
 
 
 def save_cloud_cache(state_file: Path, payload: dict[str, Any]) -> Path | None:
@@ -130,10 +185,18 @@ def normalize_remote_state(raw_payload: dict[str, Any]) -> tuple[dict[str, Any],
     disabled_scopes = inner.get("disabled_scopes") or []
     if not isinstance(disabled_vendors, list) or not isinstance(disabled_scopes, list):
         raise ValueError("Cloud killswitch disabled_vendors/disabled_scopes must be lists")
+    raw_version = inner.get("version")
+    if isinstance(raw_version, bool) or raw_version is None:
+        version = 0
+    else:
+        try:
+            version = int(raw_version)
+        except (TypeError, ValueError):
+            version = 0
     normalized = {
         "schema": str(inner.get("schema") or "integrity-fleet-killswitch/v1"),
-        "version": int(inner.get("version") or 0),
-        "master_panic": bool(inner.get("master_panic", False)),
+        "version": version,
+        "master_panic": inner.get("master_panic", False) is True,
         "reason": str(inner.get("reason") or ""),
         "disabled_vendors": sorted({str(v).strip().lower() for v in disabled_vendors if str(v).strip()}),
         "disabled_scopes": sorted({str(s).strip().lower() for s in disabled_scopes if str(s).strip()}),
@@ -143,15 +206,33 @@ def normalize_remote_state(raw_payload: dict[str, Any]) -> tuple[dict[str, Any],
     return normalized, (str(tenant_id) if tenant_id is not None else None)
 
 
+def _extract_raw_socket(resp: Any) -> Any | None:
+    fp = getattr(resp, "fp", None)
+    raw = getattr(fp, "raw", None)
+    sock = getattr(raw, "_sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        return sock
+    sock = getattr(fp, "_sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        return sock
+    return None
+
+
 def default_cloud_fetcher(
     cloud_url: str,
     license_key: str,
     timeout: float = DEFAULT_CLOUD_TIMEOUT,
 ) -> dict[str, Any]:
-    """Fetches `GET <cloud_url>/api/v1/killswitch/state` using stdlib `urllib.request`."""
+    """Fetches `GET <cloud_url>/api/v1/killswitch/state` using stdlib `urllib.request`.
+
+    Enforces a strict total wall-clock deadline across connection + chunk reads
+    so slow-trickle responses cannot stall hook hot paths.
+    """
     endpoint = f"{cloud_url.rstrip('/')}/api/v1/killswitch/state"
     if not (endpoint.startswith("https://") or endpoint.startswith("http://")):
         raise ValueError("Cloud endpoint must use http:// or https://")
+    total_timeout = max(0.01, float(timeout))
+    deadline = time.monotonic() + total_timeout
     req = urllib.request.Request(  # noqa: S310
         endpoint,
         method="GET",
@@ -161,8 +242,39 @@ def default_cloud_fetcher(
             "Accept": "application/json",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-        body = resp.read().decode("utf-8", errors="replace")
+    with urllib.request.urlopen(req, timeout=total_timeout) as resp:  # noqa: S310
+        raw_sock = _extract_raw_socket(resp)
+        chunks: list[bytes] = []
+        total_bytes = 0
+        read_chunk = getattr(resp, "read1", None) or resp.read
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"Cloud killswitch fetch exceeded {total_timeout:.2f}s wall-clock deadline")
+            if raw_sock is not None:
+                try:
+                    raw_sock.settimeout(remaining)
+                except OSError:
+                    pass
+            try:
+                chunk = read_chunk(8192)
+            except TypeError:
+                chunk = resp.read()
+                if chunk:
+                    total_bytes += len(chunk)
+                    if total_bytes > MAX_CLOUD_RESPONSE_BYTES:
+                        raise ValueError("Cloud killswitch response exceeded maximum allowed size") from None
+                    chunks.append(chunk)
+                break
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > MAX_CLOUD_RESPONSE_BYTES:
+                raise ValueError("Cloud killswitch response exceeded maximum allowed size")
+            chunks.append(chunk)
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Cloud killswitch fetch exceeded {total_timeout:.2f}s wall-clock deadline")
+        body = b"".join(chunks).decode("utf-8", errors="replace")
     parsed = json.loads(body)
     if not isinstance(parsed, dict):
         raise ValueError("Cloud killswitch response must be a JSON object")
@@ -176,18 +288,26 @@ def _latch_local_panic(state_file: Path, reason: str) -> bool:
     from . import core
 
     note = f"Cloud PANIC latched: {reason}" if reason else "Cloud PANIC latched from Control Plane"
-    try:
-        local = core.load_state(state_file, create_if_missing=False)
+    changed = False
+
+    def _apply_latch(local: dict[str, Any]) -> bool:
+        nonlocal changed
         if not local.get("master_panic", False) or local.get("note") != note:
             local["master_panic"] = True
             local["note"] = note
-            core.save_state(state_file, local, actor="cloud-sync")
+            changed = True
+            return True
+        return False
+
+    try:
+        core.mutate_state(state_file, _apply_latch, actor="cloud-sync")
+        if changed:
             core.log_audit_event(
                 "cloud_panic_latched",
                 {"reason": note, "state_file": str(state_file)},
             )
         return True
-    except OSError:
+    except (OSError, TimeoutError):
         return False
 
 
@@ -197,12 +317,13 @@ def sync_cloud_state(
     cloud_url: str | None = None,
     license_key: str | None = None,
     ttl: float | None = None,
+    backoff: float | None = None,
     force: bool = False,
     timeout: float = DEFAULT_CLOUD_TIMEOUT,
     fetcher: CloudFetcher | None = None,
     now_fn: Callable[[], float] = time.time,
 ) -> dict[str, Any]:
-    """Synchronizes remote killswitch state with TTL caching and offline fallback.
+    """Synchronizes remote killswitch state with TTL caching, negative-cache backoff, and offline fallback.
 
     Never persists or returns the license key.
     """
@@ -210,7 +331,9 @@ def sync_cloud_state(
     resolved_key = resolve_license_key(license_key)
     resolved_url = resolve_cloud_url(cloud_url, default_if_empty=bool(resolved_key))
     effective_ttl = resolve_cloud_ttl(ttl)
+    effective_backoff = resolve_cloud_backoff(backoff)
     cached = load_cloud_cache(state_file)
+    cached_state = cached.get("state") if isinstance(cached, dict) and isinstance(cached.get("state"), dict) else None
     now = now_fn()
 
     if not resolved_url or not resolved_key:
@@ -218,9 +341,9 @@ def sync_cloud_state(
             "configured": False,
             "ok": False,
             "online": False,
-            "from_cache": bool(cached),
+            "from_cache": cached_state is not None,
             "cloud_url": resolved_url,
-            "state": cached["state"] if cached else None,
+            "state": cached_state,
             "latched_local_panic": False,
             "error": "Cloud sync requires license key (INTEGRITY_LICENSE_KEY or --license-key).",
         }
@@ -228,13 +351,13 @@ def sync_cloud_state(
     if (
         not force
         and cached is not None
+        and cached_state is not None
         and cached.get("cloud_url") == resolved_url
         and isinstance(cached.get("fetched_at"), (int, float))
         and (now - float(cached["fetched_at"])) < effective_ttl
     ):
-        cached_state = cached["state"]
         latched = False
-        if cached_state.get("master_panic"):
+        if cached_state.get("master_panic") is True:
             latched = _latch_local_panic(state_file, str(cached_state.get("reason") or ""))
         return {
             "configured": True,
@@ -248,13 +371,51 @@ def sync_cloud_state(
             "error": None,
         }
 
+    if (
+        not force
+        and cached is not None
+        and cached.get("cloud_url") == resolved_url
+        and effective_backoff > 0
+        and isinstance(cached.get("last_error_at"), (int, float))
+        and float(cached["last_error_at"]) >= float(cached.get("fetched_at") or 0.0)
+        and (now - float(cached["last_error_at"])) < effective_backoff
+    ):
+        latched = False
+        if cached_state and cached_state.get("master_panic") is True:
+            latched = _latch_local_panic(state_file, str(cached_state.get("reason") or ""))
+        return {
+            "configured": True,
+            "ok": False,
+            "online": False,
+            "from_cache": cached_state is not None,
+            "backoff_active": True,
+            "cloud_url": resolved_url,
+            "tenant_id": cached.get("tenant_id"),
+            "state": cached_state,
+            "latched_local_panic": latched,
+            "error": str(cached.get("last_error") or "Cloud backoff active"),
+        }
+
     try:
         raw = active_fetcher(resolved_url, resolved_key, timeout)
         remote_state, tenant_id = normalize_remote_state(raw)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
-        cached_state = cached["state"] if cached else None
+        err_msg = f"{type(exc).__name__}: {exc}"
+        same_url = cached is not None and cached.get("cloud_url") == resolved_url
+        neg_payload: dict[str, Any] = {
+            "schema": CLOUD_CACHE_SCHEMA,
+            "cloud_url": resolved_url,
+            "tenant_id": cached.get("tenant_id") if same_url else None,
+            "fetched_at": cached.get("fetched_at") if same_url else None,
+            "fetched_utc": cached.get("fetched_utc") if same_url else None,
+            "state": cached_state if same_url else None,
+            "last_error_at": now,
+            "last_error_utc": _utc_now(),
+            "last_error": err_msg,
+        }
+        save_cloud_cache(state_file, neg_payload)
         latched = False
-        if cached_state and cached_state.get("master_panic"):
+        if cached_state and cached_state.get("master_panic") is True:
             latched = _latch_local_panic(state_file, str(cached_state.get("reason") or ""))
         return {
             "configured": True,
@@ -265,7 +426,7 @@ def sync_cloud_state(
             "tenant_id": cached.get("tenant_id") if cached else None,
             "state": cached_state,
             "latched_local_panic": latched,
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": err_msg,
         }
 
     cache_payload = {
@@ -278,7 +439,7 @@ def sync_cloud_state(
     }
     cache_written = save_cloud_cache(state_file, cache_payload)
     latched = False
-    if remote_state.get("master_panic"):
+    if remote_state.get("master_panic") is True:
         latched = _latch_local_panic(state_file, str(remote_state.get("reason") or ""))
 
     return {
@@ -304,7 +465,7 @@ def evaluate_cloud_state(
     """Evaluates cached/remote cloud policy against the caller vendor and action scope."""
     if not cloud_state or detected_vendor == "owner":
         return True, None
-    if cloud_state.get("master_panic"):
+    if cloud_state.get("master_panic") is True:
         reason_detail = str(cloud_state.get("reason") or "Fleet panic active").strip()
         return False, f"CLOUD MASTER PANIC ACTIVE: all AI agent access is blocked ({reason_detail})"
     disabled_vendors = {str(v).strip().lower() for v in cloud_state.get("disabled_vendors") or []}

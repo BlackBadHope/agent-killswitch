@@ -14,13 +14,19 @@ import os
 import re
 import subprocess
 import sys
+import time
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 if os.name == "nt":
     import ctypes.wintypes
+    import msvcrt
+else:
+    import fcntl
 
 SCHEMA = "agent-killswitch/v1"
 EXIT_ALLOWED = 0
@@ -250,16 +256,76 @@ def log_event(action: str, details: dict[str, Any]) -> None:
         return
 
 
-def save_state(path: Path, state: dict[str, Any], actor: str) -> None:
+@contextmanager
+def state_lock(path: Path, timeout: float = 5.0) -> Iterator[None]:
+    lp = path.with_name(f"{path.name}.lock")
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + max(0.05, timeout)
+    with lp.open("a+b") as handle:
+        delay = 0.005
+        while True:
+            try:
+                if os.name == "nt":
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Timed out waiting for lock on {path}") from None
+                time.sleep(delay)
+                delay = min(delay * 1.5, 0.025)
+        try:
+            yield
+        finally:
+            try:
+                if os.name == "nt":
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+
+
+def _save_unlocked(path: Path, state: dict[str, Any], actor: str) -> None:
     state["updated_at"] = utc_now()
     state["updated_by"] = actor
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        for attempt in range(12):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 11:
+                    raise
+                time.sleep(min(0.005 * (2**attempt), 0.1))
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
-def load_state(path: Path, *, create: bool = True) -> dict[str, Any]:
+def save_state(path: Path, state: dict[str, Any], actor: str) -> None:
+    with state_lock(path):
+        _save_unlocked(path, state, actor)
+
+
+def _read_text_retry(path: Path) -> str:
+    for attempt in range(10):
+        try:
+            return path.read_text(encoding="utf-8-sig")
+        except OSError:
+            if attempt == 9:
+                raise
+            time.sleep(min(0.01 * (attempt + 1), 0.05))
+    return ""
+
+
+def _load_unlocked(path: Path, *, create: bool = True) -> dict[str, Any]:
     if not path.exists():
         state: dict[str, Any] = {
             "schema": SCHEMA,
@@ -269,10 +335,10 @@ def load_state(path: Path, *, create: bool = True) -> dict[str, Any]:
             "scopes": dict(DEFAULT_SCOPES),
         }
         if create:
-            save_state(path, state, "init")
+            _save_unlocked(path, state, "init")
         return state
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = json.loads(_read_text_retry(path))
         if not isinstance(data, dict):
             raise ValueError("invalid root")
         data.setdefault("master_panic", False)
@@ -287,6 +353,21 @@ def load_state(path: Path, *, create: bool = True) -> dict[str, Any]:
             "vendors": {},
             "scopes": dict(DEFAULT_SCOPES),
         }
+
+
+def load_state(path: Path, *, create: bool = True) -> dict[str, Any]:
+    if not path.exists() and create:
+        with state_lock(path):
+            return _load_unlocked(path, create=True)
+    return _load_unlocked(path, create=False)
+
+
+def mutate_state(path: Path, fn: Callable[[dict[str, Any]], Any], actor: str) -> dict[str, Any]:
+    with state_lock(path):
+        state = _load_unlocked(path, create=False)
+        fn(state)
+        _save_unlocked(path, state, actor)
+        return state
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -317,14 +398,15 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     path = state_path(args.state)
-    state = load_state(path, create=args.cmd not in ("status", "check"))
     caller, chain = detect_caller()
 
     if args.cmd == "status":
+        state = load_state(path, create=False)
         print(json.dumps({"caller": caller, "master_panic": state["master_panic"], "state_file": str(path)}, indent=2))
         return 0
 
     if args.cmd == "check":
+        state = load_state(path, create=False)
         def _refuse(reason_code: str, msg: str) -> int:
             log_event("block", {"caller": caller, "action": args.action, "reason": reason_code})
             fmt = getattr(args, "hook_format", "none")
@@ -355,9 +437,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ALLOWED
 
     if args.cmd == "panic":
-        state["master_panic"] = True
-        state["note"] = args.reason
-        save_state(path, state, f"{caller}-panic")
+        mutate_state(path, lambda s: s.update({"master_panic": True, "note": args.reason}), f"{caller}-panic")
         log_event("panic_triggered", {"caller": caller, "reason": args.reason})
         print("MASTER PANIC ACTIVATED")
         return 0
@@ -367,9 +447,7 @@ def main(argv: list[str] | None = None) -> int:
             log_event("admin_denied", {"caller": caller, "action": "resume", "ancestors": chain})
             print(f"REFUSED: resume is owner-only (caller={caller})", file=sys.stderr)
             return EXIT_REFUSED
-        state["master_panic"] = False
-        state["note"] = args.reason
-        save_state(path, state, "owner-resume")
+        mutate_state(path, lambda s: s.update({"master_panic": False, "note": args.reason}), "owner-resume")
         log_event("panic_cleared", {"reason": args.reason})
         print("MASTER PANIC CLEARED")
         return 0
@@ -383,8 +461,8 @@ def main(argv: list[str] | None = None) -> int:
             log_event("admin_denied", {"caller": caller, "action": f"on {vendor}"})
             print(f"REFUSED: enabling '{vendor}' is owner-only (caller={caller})", file=sys.stderr)
             return EXIT_REFUSED
-        state.setdefault("vendors", {})[vendor] = {"enabled": enabling, "reason": args.reason or args.cmd}
-        save_state(path, state, f"{caller}-cli")
+        entry = {"enabled": enabling, "reason": args.reason or args.cmd}
+        mutate_state(path, lambda s: s.setdefault("vendors", {}).__setitem__(vendor, entry), f"{caller}-cli")
         print(f"vendor '{vendor}' -> {'ON' if enabling else 'OFF'}")
         return 0
 
@@ -396,8 +474,7 @@ def main(argv: list[str] | None = None) -> int:
         log_event("admin_denied", {"caller": caller, "action": f"scope-on {scope}"})
         print(f"REFUSED: enabling scope '{scope}' is owner-only (caller={caller})", file=sys.stderr)
         return EXIT_REFUSED
-    state.setdefault("scopes", {})[scope] = enabling
-    save_state(path, state, f"{caller}-cli")
+    mutate_state(path, lambda s: s.setdefault("scopes", {}).__setitem__(scope, enabling), f"{caller}-cli")
     print(f"scope '{scope}' -> {'ACTIVE' if enabling else 'DISABLED'}")
     return 0
 

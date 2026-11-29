@@ -7,11 +7,19 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 from . import ancestry, cloud, hooks, network
 
@@ -34,6 +42,7 @@ DEFAULT_VENDORS: dict[str, dict[str, Any]] = {
     "antigravity": {"enabled": True, "title": "Google Antigravity", "reason": "Initial default"},
     "copilot": {"enabled": True, "title": "GitHub Copilot", "reason": "Initial default"},
     "aider": {"enabled": True, "title": "Aider", "reason": "Initial default"},
+    "cline": {"enabled": True, "title": "Cline", "reason": "Initial default"},
     "windsurf": {"enabled": True, "title": "Windsurf", "reason": "Initial default"},
     "grok": {"enabled": True, "title": "xAI Grok", "reason": "Initial default"},
     "gemini": {"enabled": True, "title": "Google Gemini CLI", "reason": "Initial default"},
@@ -99,31 +108,114 @@ def init_state() -> dict[str, Any]:
     }
 
 
-def _read_text_retry(path: Path, attempts: int = 3) -> str:
+STATE_LOCK_TIMEOUT = 5.0
+_THREAD_LOCKS_GUARD = threading.Lock()
+_THREAD_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _thread_lock_for(path: Path) -> threading.Lock:
+    key = str(path.resolve())
+    with _THREAD_LOCKS_GUARD:
+        lock = _THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _THREAD_LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def state_lock(path: Path, timeout: float = STATE_LOCK_TIMEOUT) -> Iterator[None]:
+    """Cross-platform exclusive file lock using a sibling `.lock` file with bounded retry."""
+    lock_path = path.with_name(f"{path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + max(0.05, float(timeout))
+    tlock = _thread_lock_for(lock_path)
+    if not tlock.acquire(timeout=max(0.05, float(timeout))):
+        raise TimeoutError(f"Timed out waiting for in-process lock on {path}")
+    try:
+        with lock_path.open("a+b") as handle:
+            delay = 0.005
+            locked = False
+            while True:
+                try:
+                    if os.name == "nt":
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for file lock on {path}") from None
+                    time.sleep(delay)
+                    delay = min(delay * 1.5, 0.025)
+            try:
+                yield
+            finally:
+                if locked:
+                    try:
+                        if os.name == "nt":
+                            handle.seek(0)
+                            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+    finally:
+        tlock.release()
+
+
+def _atomic_replace(tmp: Path, path: Path, *, attempts: int = 12) -> None:
+    """Replaces `path` with `tmp`, retrying transient Windows PermissionError with backoff."""
+    for attempt in range(attempts):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(min(0.005 * (2**attempt), 0.1))
+
+
+def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _atomic_replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _read_text_retry(path: Path, attempts: int = 10) -> str:
     for attempt in range(attempts):
         try:
             return path.read_text(encoding="utf-8-sig")
         except OSError:
             if attempt == attempts - 1:
                 raise
-            time.sleep(0.05)
+            time.sleep(min(0.01 * (attempt + 1), 0.05))
     return ""
 
 
-def save_state(path: Path, state: dict[str, Any], actor: str = "owner") -> None:
+def _save_state_unlocked(path: Path, state: dict[str, Any], actor: str = "owner") -> None:
     state["updated_at"] = utc_now()
     state["updated_by"] = actor
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    _write_json_atomic(path, state)
 
 
-def load_state(path: Path, *, create_if_missing: bool = True) -> dict[str, Any]:
+def save_state(path: Path, state: dict[str, Any], actor: str = "owner") -> None:
+    with state_lock(path):
+        _save_state_unlocked(path, state, actor=actor)
+
+
+def _load_state_unlocked(path: Path, *, create_if_missing: bool = True) -> dict[str, Any]:
     if not path.exists():
         state = init_state()
         if create_if_missing:
-            save_state(path, state, "init")
+            _save_state_unlocked(path, state, "init")
         return state
     try:
         data = json.loads(_read_text_retry(path))
@@ -145,6 +237,34 @@ def load_state(path: Path, *, create_if_missing: bool = True) -> dict[str, Any]:
             f"State file unreadable ({type(exc).__name__}); failing closed. "
             "Owner: run 'agent-killswitch resume' to rewrite it."
         )
+        return state
+
+
+def load_state(path: Path, *, create_if_missing: bool = True) -> dict[str, Any]:
+    if not path.exists():
+        if create_if_missing:
+            with state_lock(path):
+                return _load_state_unlocked(path, create_if_missing=True)
+        return init_state()
+    return _load_state_unlocked(path, create_if_missing=False)
+
+
+def mutate_state(
+    path: Path,
+    fn: Callable[[dict[str, Any]], Any],
+    *,
+    actor: str = "owner",
+    timeout: float = STATE_LOCK_TIMEOUT,
+) -> dict[str, Any]:
+    """Atomically performs a locked read-modify-write mutation on `state.json`.
+
+    If `fn(state)` returns `False` explicitly, the write is skipped.
+    """
+    with state_lock(path, timeout=timeout):
+        state = _load_state_unlocked(path, create_if_missing=False)
+        res = fn(state)
+        if res is not False:
+            _save_state_unlocked(path, state, actor=actor)
         return state
 
 
@@ -219,7 +339,12 @@ def is_allowed(
         log_audit_event("block", {"vendor": detected, "action": action, "target": target, "reason": reason})
         return False, reason
     else:
-        cached = cloud.load_cloud_cache(path)
+        try:
+            cached = cloud.load_cloud_cache(path, raise_on_corrupt=cloud_fail_closed)
+        except cloud.CorruptCloudCacheError as exc:
+            reason = f"CLOUD CACHE CORRUPT (fail-closed): {exc}"
+            log_audit_event("block", {"vendor": detected, "action": action, "target": target, "reason": reason})
+            return False, reason
         if cached:
             cloud_state = cached.get("state")
 
@@ -366,21 +491,22 @@ def cmd_set_vendor(args: argparse.Namespace, enabled: bool) -> int:
         return EXIT_REFUSED
 
     path = state_path(args.state)
-    state = load_state(path)
     reason = args.reason or f"Turned {'ON' if enabled else 'OFF'} by {actor}"
-    if vendor not in state.get("vendors", {}):
-        state.setdefault("vendors", {})[vendor] = {
-            "title": vendor.capitalize(),
-            "enabled": enabled,
-            "reason": reason,
-            "updated_at": utc_now(),
-        }
-    else:
-        state["vendors"][vendor]["enabled"] = enabled
-        state["vendors"][vendor]["reason"] = reason
-        state["vendors"][vendor]["updated_at"] = utc_now()
 
-    save_state(path, state, actor=f"{actor}-cli")
+    def _apply_vendor(state: dict[str, Any]) -> None:
+        if vendor not in state.get("vendors", {}):
+            state.setdefault("vendors", {})[vendor] = {
+                "title": vendor.capitalize(),
+                "enabled": enabled,
+                "reason": reason,
+                "updated_at": utc_now(),
+            }
+        else:
+            state["vendors"][vendor]["enabled"] = enabled
+            state["vendors"][vendor]["reason"] = reason
+            state["vendors"][vendor]["updated_at"] = utc_now()
+
+    mutate_state(path, _apply_vendor, actor=f"{actor}-cli")
     log_audit_event(
         "vendor_enable" if enabled else "vendor_disable",
         {"vendor": vendor, "reason": reason, "actor": actor},
@@ -400,9 +526,11 @@ def cmd_set_scope(args: argparse.Namespace, enabled: bool) -> int:
         return EXIT_REFUSED
 
     path = state_path(args.state)
-    state = load_state(path)
-    state.setdefault("scopes", {})[scope] = enabled
-    save_state(path, state, actor=f"{actor}-cli")
+
+    def _apply_scope(state: dict[str, Any]) -> None:
+        state.setdefault("scopes", {})[scope] = enabled
+
+    mutate_state(path, _apply_scope, actor=f"{actor}-cli")
     log_audit_event("scope_toggle", {"scope": scope, "enabled": enabled, "actor": actor})
     print(f"agent-killswitch: scope '{scope}' is now {'ACTIVE' if enabled else 'DISABLED'}")
     return 0
@@ -421,10 +549,11 @@ def cmd_panic(args: argparse.Namespace) -> int:
     note = args.reason or f"EMERGENCY PANIC TRIGGERED BY {actor.upper()}"
 
     if not dry_run:
-        state = load_state(path)
-        state["master_panic"] = True
-        state["note"] = note
-        save_state(path, state, actor=f"{actor}-panic")
+        def _apply_panic(state: dict[str, Any]) -> None:
+            state["master_panic"] = True
+            state["note"] = note
+
+        mutate_state(path, _apply_panic, actor=f"{actor}-panic")
         log_audit_event(
             "panic_triggered",
             {"reason": note, "actor": actor, "network": want_network, "freeze": want_freeze},
@@ -483,10 +612,11 @@ def cmd_resume(args: argparse.Namespace) -> int:
     note = args.reason or "Normal operations resumed by owner"
 
     if not dry_run:
-        state = load_state(path)
-        state["master_panic"] = False
-        state["note"] = note
-        save_state(path, state, actor="owner-resume")
+        def _apply_resume(state: dict[str, Any]) -> None:
+            state["master_panic"] = False
+            state["note"] = note
+
+        mutate_state(path, _apply_resume, actor="owner-resume")
         log_audit_event("panic_cleared", {"reason": note, "network": want_network, "thaw": want_thaw})
         print("=" * 68)
         print("  Master Panic CLEARED. Returned to per-vendor policy.")

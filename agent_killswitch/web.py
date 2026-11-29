@@ -362,30 +362,46 @@ class KillswitchHTTPHandler(BaseHTTPRequestHandler):
             return
 
         path = core.state_path()
-        state = core.load_state(path)
 
         if parsed.path == "/api/toggle":
             vendor = str(payload.get("vendor", "")).lower().strip()
             reason = str(payload.get("reason", "Web UI toggle"))[:200]
-            if vendor in state.get("vendors", {}):
+            toggled = False
+
+            def _apply_toggle(state: dict[str, Any]) -> bool:
+                nonlocal toggled
+                if vendor not in state.get("vendors", {}):
+                    return False
                 state["vendors"][vendor]["enabled"] = enabled
                 state["vendors"][vendor]["reason"] = reason
                 state["vendors"][vendor]["updated_at"] = core.utc_now()
-                core.save_state(path, state, actor=f"{actor}-web-ui")
+                toggled = True
+                return True
+
+            core.mutate_state(path, _apply_toggle, actor=f"{actor}-web-ui")
+            if toggled:
                 core.log_audit_event(
                     "vendor_toggle",
                     {"vendor": vendor, "enabled": enabled, "reason": reason, "actor": actor},
                 )
         elif parsed.path == "/api/panic":
-            state["master_panic"] = True
-            state["note"] = str(payload.get("reason", "Triggered from Web UI"))[:200]
-            core.save_state(path, state, actor=f"{actor}-web-ui")
-            core.log_audit_event("panic_triggered", {"reason": state["note"], "actor": actor})
+            note = str(payload.get("reason", "Triggered from Web UI"))[:200]
+
+            def _apply_web_panic(state: dict[str, Any]) -> None:
+                state["master_panic"] = True
+                state["note"] = note
+
+            core.mutate_state(path, _apply_web_panic, actor=f"{actor}-web-ui")
+            core.log_audit_event("panic_triggered", {"reason": note, "actor": actor})
         else:
-            state["master_panic"] = False
-            state["note"] = str(payload.get("reason", "Resumed from Web UI"))[:200]
-            core.save_state(path, state, actor=f"{actor}-web-ui")
-            core.log_audit_event("panic_cleared", {"reason": state["note"], "actor": actor})
+            note = str(payload.get("reason", "Resumed from Web UI"))[:200]
+
+            def _apply_web_resume(state: dict[str, Any]) -> None:
+                state["master_panic"] = False
+                state["note"] = note
+
+            core.mutate_state(path, _apply_web_resume, actor=f"{actor}-web-ui")
+            core.log_audit_event("panic_cleared", {"reason": note, "actor": actor})
 
         self._send_json(200, {"status": "ok"})
 

@@ -26,8 +26,10 @@ class CloudSyncTests(unittest.TestCase):
             "AGENT_KILLSWITCH_LOG",
             "AGENT_KILLSWITCH_CLOUD_CACHE",
             "INTEGRITY_CLOUD_URL",
+            "INTEGRITY_BASE_URL",
             "INTEGRITY_LICENSE_KEY",
             "INTEGRITY_CLOUD_TTL",
+            "INTEGRITY_CLOUD_BACKOFF",
         )
         self._saved_env = {k: os.environ.get(k) for k in self._env_keys}
         os.environ["AGENT_KILLSWITCH_STATE"] = str(self.state)
@@ -35,8 +37,10 @@ class CloudSyncTests(unittest.TestCase):
         for k in (
             "AGENT_KILLSWITCH_CLOUD_CACHE",
             "INTEGRITY_CLOUD_URL",
+            "INTEGRITY_BASE_URL",
             "INTEGRITY_LICENSE_KEY",
             "INTEGRITY_CLOUD_TTL",
+            "INTEGRITY_CLOUD_BACKOFF",
         ):
             os.environ.pop(k, None)
         self._orig_detect = ancestry.detect_vendor
@@ -236,6 +240,130 @@ class CloudSyncTests(unittest.TestCase):
         self.assertEqual(captured["auth"], "Bearer IHA-abc")
         self.assertEqual(captured["ua"], "integrity-harness-cli/1.2")
         self.assertEqual(captured["timeout"], 3.0)
+
+    def test_strict_master_panic_and_safe_version_parsing(self) -> None:
+        # bool("false") must NEVER trigger master_panic!
+        for bad_val in ("false", "False", "0", "true", 1, 0, None, ["x"]):
+            norm, _ = cloud.normalize_remote_state({"state": {"master_panic": bad_val, "version": "not-an-int"}})
+            self.assertIs(norm["master_panic"], False, f"master_panic wrongly True for {bad_val!r}")
+            self.assertEqual(norm["version"], 0)
+        norm_true, _ = cloud.normalize_remote_state({"state": {"master_panic": True, "version": "7"}})
+        self.assertIs(norm_true["master_panic"], True)
+        self.assertEqual(norm_true["version"], 7)
+        norm_bool_ver, _ = cloud.normalize_remote_state({"state": {"master_panic": False, "version": True}})
+        self.assertEqual(norm_bool_ver["version"], 0)
+
+    def test_resolve_cloud_url_honors_both_cloud_and_base_env(self) -> None:
+        os.environ["INTEGRITY_BASE_URL"] = "https://base.example.test/"
+        self.assertEqual(cloud.resolve_cloud_url(), "https://base.example.test")
+        os.environ["INTEGRITY_CLOUD_URL"] = "https://cloud.example.test/"
+        self.assertEqual(cloud.resolve_cloud_url(), "https://cloud.example.test")
+
+    def test_wall_clock_deadline_stops_slow_trickle_dos(self) -> None:
+        import threading
+        import time
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        stop_evt = threading.Event()
+
+        class _TrickleHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                payload = b'{"ok":true,"state":{"master_panic":false}}'
+                for byte in payload:
+                    if stop_evt.is_set():
+                        break
+                    try:
+                        self.wfile.write(bytes([byte]))
+                        self.wfile.flush()
+                    except OSError:
+                        break
+                    time.sleep(0.08)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _TrickleHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            t0 = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                cloud.default_cloud_fetcher(f"http://127.0.0.1:{port}", "IHA-trickle", timeout=0.35)
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 1.2, f"Slow trickle exceeded wall-clock deadline: {elapsed:.2f}s")
+        finally:
+            stop_evt.set()
+            server.shutdown()
+            server.server_close()
+
+    def test_negative_cache_backoff_prevents_hot_path_stalls(self) -> None:
+        self.as_actor("claude")
+        calls = 0
+
+        def failing_fetcher(url: str, key: str, timeout: float) -> dict:
+            nonlocal calls
+            calls += 1
+            raise urllib.error.URLError("offline")
+
+        os.environ["INTEGRITY_CLOUD_URL"] = "https://offline.example.test"
+        os.environ["INTEGRITY_LICENSE_KEY"] = "IHA-backoff"
+        os.environ["INTEGRITY_CLOUD_BACKOFF"] = "60"
+
+        now_val = 1000.0
+        res1 = cloud.sync_cloud_state(
+            state_file=self.state,
+            fetcher=failing_fetcher,
+            now_fn=lambda: now_val,
+        )
+        self.assertFalse(res1["ok"])
+        self.assertEqual(calls, 1)
+
+        cache_data = json.loads(cloud.cloud_cache_path(self.state).read_text(encoding="utf-8"))
+        self.assertIn("last_error_utc", cache_data)
+
+        # Second call 5s later hits negative-cache backoff without calling fetcher!
+        res2 = cloud.sync_cloud_state(
+            state_file=self.state,
+            fetcher=failing_fetcher,
+            now_fn=lambda: now_val + 5.0,
+        )
+        self.assertFalse(res2["ok"])
+        self.assertTrue(res2.get("backoff_active"))
+        self.assertEqual(calls, 1)
+
+        # force=True bypasses backoff immediately
+        res3 = cloud.sync_cloud_state(
+            state_file=self.state,
+            force=True,
+            fetcher=failing_fetcher,
+            now_fn=lambda: now_val + 5.0,
+        )
+        self.assertFalse(res3["ok"])
+        self.assertEqual(calls, 2)
+
+    def test_corrupt_cloud_cache_warns_and_fails_closed(self) -> None:
+        self.as_actor("claude")
+        cache_path = cloud.cloud_cache_path(self.state)
+        cache_path.write_text("{corrupt-cloud-json", encoding="utf-8")
+
+        # Without fail-closed: emits explicit stderr warning, does not crash
+        err_open = io.StringIO()
+        with redirect_stderr(err_open):
+            allowed_open, _ = core.is_allowed(action="ssh", state_file=self.state, cloud_fail_closed=False)
+        self.assertTrue(allowed_open)
+        self.assertIn("corrupt cloud cache", err_open.getvalue().lower())
+
+        # With cloud_fail_closed=True: emits warning AND fails CLOSED!
+        err_closed = io.StringIO()
+        with redirect_stderr(err_closed):
+            allowed_closed, reason = core.is_allowed(action="ssh", state_file=self.state, cloud_fail_closed=True)
+        self.assertFalse(allowed_closed)
+        self.assertIn("CLOUD CACHE CORRUPT", reason)
+        self.assertIn("corrupt cloud cache", err_closed.getvalue().lower())
 
 
 if __name__ == "__main__":
