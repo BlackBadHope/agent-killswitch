@@ -117,10 +117,11 @@ def save_state(path: Path, state: dict[str, Any], actor: str = "owner") -> None:
     os.replace(tmp, path)
 
 
-def load_state(path: Path) -> dict[str, Any]:
+def load_state(path: Path, *, create_if_missing: bool = True) -> dict[str, Any]:
     if not path.exists():
         state = init_state()
-        save_state(path, state, "init")
+        if create_if_missing:
+            save_state(path, state, "init")
         return state
     try:
         data = json.loads(_read_text_retry(path))
@@ -231,7 +232,7 @@ def admin_actor(action: str, owner_only: bool) -> str | None:
 
 def cmd_status(args: argparse.Namespace) -> int:
     path = state_path(args.state)
-    state = load_state(path)
+    state = load_state(path, create_if_missing=False)
     detected = ancestry.detect_vendor()
     master = bool(state.get("master_panic", False))
 

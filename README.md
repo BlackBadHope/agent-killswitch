@@ -114,6 +114,68 @@ check_or_refuse(action="secrets", target="prod-db-password")
 
 ---
 
+## Troubleshooting & Clean Uninstall
+
+### 1. Ubuntu / Debian 24.04: `error: externally-managed-environment` (PEP 668)
+
+Modern Debian/Ubuntu protects system Python under PEP 668. Never pass `--break-system-packages` — pick either clean option:
+
+```bash
+# Option A: Zero-install direct run (pure Python 3.10+ stdlib)
+python3 killswitch.py status
+
+# Option B: Isolated virtual environment (zero external deps)
+python3 -m venv .venv
+.venv/bin/python -m pip install --no-deps .
+.venv/bin/agent-killswitch status
+```
+
+### 2. Windows PowerShell 7 (`pwsh 7`) & State File ACL Hardening
+
+- **Use PowerShell 7 (`pwsh 7`), not legacy Windows PowerShell 5.1**, when wiring `PreToolUse` or session hooks to avoid UTF-8 BOM and argument-quoting drift.
+- **Hardening `~/.agent-killswitch/state.json` against same-user tampering:** store the state file in an Administrator/root-owned directory that your everyday developer user can read (`agent-killswitch check`) but not overwrite, and point hooks to it via `AGENT_KILLSWITCH_STATE`:
+
+```powershell
+# Windows (elevated pwsh 7 — Administrators write, developer user read-only)
+New-Item -ItemType Directory -Force "C:\ProgramData\agent-killswitch" | Out-Null
+icacls "C:\ProgramData\agent-killswitch" /inheritance:r /grant:r "BUILTIN\Administrators:(OI)(CI)F" "BUILTIN\Users:(OI)(CI)RX"
+```
+
+```bash
+# Linux / macOS (root writes, developer user read-only)
+sudo install -d -m 0755 /etc/agent-killswitch
+sudo AGENT_KILLSWITCH_STATE=/etc/agent-killswitch/state.json agent-killswitch status
+```
+
+### 3. Corrupt `state.json` Fail-Closed Behavior
+
+If `state.json` is truncated or contains invalid JSON, `agent-killswitch` fails **closed** (Master Panic active, exit `3`) by design. From an interactive human owner shell (no LLM ancestor), inspect or recreate the file:
+
+```bash
+rm -f ~/.agent-killswitch/state.json
+python3 killswitch.py status
+```
+
+### 4. Clean Uninstall / Reset-to-Zero
+
+`agent-killswitch` installs no background daemons, services, or kernel drivers. To remove it completely and reset to zero:
+
+```bash
+# Linux / macOS
+python3 -m pip uninstall -y agent-killswitch 2>/dev/null || true
+rm -rf ~/.agent-killswitch
+```
+
+```powershell
+# Windows (PowerShell 7)
+python -m pip uninstall -y agent-killswitch
+Remove-Item -Recurse -Force "$HOME\.agent-killswitch" -ErrorAction SilentlyContinue
+```
+
+Remove any `PreToolUse` hook or `~/.ssh/config` `Match exec` block you added manually to return to stock behavior.
+
+---
+
 ## How This Was Built & Tested
 
 Architected by a production systems/NetOps operator running multi-vendor AI coding fleets daily. Zero runtime dependencies, strict `ruff` linting, and automated CI across `ubuntu-latest`, `windows-latest`, and `macos-latest`:
