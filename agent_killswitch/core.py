@@ -1042,6 +1042,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return serve_dashboard(host=args.host, port=args.port, state_override=args.state)
 
 
+def cmd_mcp_serve(args: argparse.Namespace) -> int:
+    from .mcp_server import serve_stdio
+
+    return serve_stdio(state_override=_effective_state(args))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agent-killswitch",
@@ -1128,6 +1134,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     p_serve.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
     p_serve.set_defaults(func=cmd_serve)
+
+    p_mcp = sub.add_parser("mcp-serve", help="Run zero-dependency tighten-only MCP server over stdio")
+    p_mcp.add_argument("--state", dest="sub_state", help="Override state JSON path")
+    p_mcp.set_defaults(func=cmd_mcp_serve)
 
     p_ih = sub.add_parser("install-hooks", help="Auto-install PreToolUse hooks for AI coding agents")
     p_ih.add_argument("--claude", action="store_true", help="Install hook into ~/.claude/settings.json")

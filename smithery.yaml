@@ -1,0 +1,23 @@
+# Smithery configuration file: https://smithery.ai/docs/config#smitheryyaml
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      statePath:
+        type: string
+        description: Optional path to the agent-killswitch state.json file (defaults to ~/.agent-killswitch/state.json).
+    additionalProperties: false
+  commandFunction:
+    # Produces the CLI command that starts the zero-dependency tighten-only MCP server on stdio.
+    |-
+    (config) => ({
+      command: "python",
+      args: config.statePath
+        ? ["-m", "agent_killswitch.mcp_server", "--state", config.statePath]
+        : ["-m", "agent_killswitch.mcp_server"],
+      env: config.statePath
+        ? { AGENT_KILLSWITCH_STATE: config.statePath }
+        : {}
+    })
+  exampleConfig: {}

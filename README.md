@@ -115,6 +115,41 @@ agent-killswitch serve --port 8787
 
 ---
 
+## MCP Server (stdio)
+
+Run a **zero-dependency Python stdlib** JSON-RPC 2.0 MCP server over `stdio` so AI coding clients can inspect killswitch state or trip an emergency cutoff directly:
+
+```bash
+# Installed CLI, zero-install shim, or Python module entry point
+agent-killswitch mcp-serve
+python killswitch.py mcp-serve
+python -m agent_killswitch.mcp_server
+```
+
+**Tighten-Only Security Invariant:** MCP exposes ONLY read and tighten tools (`killswitch_status`, `killswitch_check`, `killswitch_panic`, `killswitch_vendor_off`, `killswitch_scope_off`). Restore operations (`resume`, `on`, `scope-on`, `net-restore`, `thaw`, `uninstall-hooks`) are **never** exposed over MCP and require the human owner in an interactive shell or the localhost Web UI.
+
+### Claude Code / Cursor / Antigravity MCP Config
+
+Add to `~/.claude.json` (or `.mcp.json`), `~/.cursor/mcp.json`, or `~/.gemini/antigravity/mcp_config.json` (pointing to your local clone or `.venv` Python):
+
+```json
+{
+  "mcpServers": {
+    "agent-killswitch": {
+      "command": "python",
+      "args": ["-m", "agent_killswitch.mcp_server"],
+      "env": {
+        "PYTHONPATH": "/path/to/agent-killswitch"
+      }
+    }
+  }
+}
+```
+
+*(If installed into a `.venv` via `pip install --no-deps .`, set `"command"` to your `.venv` Python executable and omit `"PYTHONPATH"`. Pass `["-m", "agent_killswitch.mcp_server", "--state", "/etc/agent-killswitch/state.json"]` to bind to a hardened state file.)*
+
+---
+
 ## Cloud Control Plane PANIC Sync (`cloud-sync`)
 
 Connect local `agent-killswitch` to the Integrity Cloud Control Plane ([https://integrity.subnet.zp.ua](https://integrity.subnet.zp.ua)) so pressing the Dashboard's **Big Red PANIC** button halts local agents automatically:

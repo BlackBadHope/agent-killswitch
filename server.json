@@ -1,0 +1,40 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.BlackBadHope/agent-killswitch",
+  "title": "Agent Killswitch (Tighten-Only MCP Server)",
+  "description": "Zero-dependency stdlib Python MCP server for OS process-tree AI coding agent killswitch status checks and tighten-only emergency cutoffs (panic, vendor off, scope off).",
+  "version": "0.3.0",
+  "repository": {
+    "url": "https://github.com/BlackBadHope/agent-killswitch",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/BlackBadHope/agent-killswitch",
+  "_meta": {
+    "io.github.BlackBadHope/agent-killswitch": {
+      "policy": "tighten-only",
+      "transport": {
+        "type": "stdio"
+      },
+      "command": "python",
+      "args": [
+        "-m",
+        "agent_killswitch.mcp_server"
+      ],
+      "tools": [
+        "killswitch_status",
+        "killswitch_check",
+        "killswitch_panic",
+        "killswitch_vendor_off",
+        "killswitch_scope_off"
+      ],
+      "environmentVariables": [
+        {
+          "name": "AGENT_KILLSWITCH_STATE",
+          "description": "Optional path to agent-killswitch state.json (defaults to ~/.agent-killswitch/state.json).",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  }
+}

@@ -16,6 +16,7 @@ from .core import (
     save_state,
 )
 from .hooks import install_hooks, uninstall_hooks
+from .mcp_server import MCPServer, serve_stdio
 from .network import (
     default_hardened_state_path,
     freeze_or_thaw_agents,
@@ -32,6 +33,7 @@ __all__ = [
     "EXIT_HOOK_BLOCK",
     "EXIT_REFUSED",
     "KillswitchRefusedError",
+    "MCPServer",
     "__version__",
     "check_or_refuse",
     "default_hardened_state_path",
@@ -47,6 +49,7 @@ __all__ = [
     "net_restore",
     "net_status",
     "save_state",
+    "serve_stdio",
     "sync_cloud_state",
     "uninstall_hooks",
     "web_actor",
