@@ -210,6 +210,10 @@ def detect_caller(
     for vendor, markers in LLM_MARKERS:
         if any(m in joined for m in markers):
             return vendor, ancestors
+    if any(n in {"agy", "agy.exe"} for n in ancestors) or re.search(
+        r"(?:^|[\s/\\])agy(?:\.exe)?(?:\s|$)", joined, re.I
+    ):
+        return "antigravity", ancestors
     env_vendor = str(active_env.get("LLM_VENDOR", "")).strip().lower()
     if env_vendor in KNOWN_VENDORS:
         return env_vendor, ancestors

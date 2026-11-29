@@ -49,6 +49,19 @@ LLM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("grok", ("grok",)),
     ("gemini", ("gemini",)),
 )
+_AGY_BIN_RE = re.compile(r"(?:^|[\s/\\])agy(?:\.exe)?(?:\s|$)", re.I)
+
+
+def match_llm_marker(joined: str, names: list[str] | None = None) -> str | None:
+    """Return canonical LLM vendor if any known marker or exact `agy` binary matches."""
+    for vendor, markers in LLM_MARKERS:
+        if any(marker in joined for marker in markers):
+            return vendor
+    if names and any(name in {"agy", "agy.exe"} for name in names):
+        return "antigravity"
+    if _AGY_BIN_RE.search(joined):
+        return "antigravity"
+    return None
 
 # Windows classification sets
 SERVICE_ROOTS = ("svchost.exe", "services.exe", "taskhostw.exe")
@@ -526,9 +539,9 @@ def _classify_posix(
 ) -> str:
     if entries:
         joined = " ".join(text for _name, text in entries)
-        for vendor, markers in LLM_MARKERS:
-            if any(marker in joined for marker in markers):
-                return vendor
+        matched = match_llm_marker(joined, [name for name, _text in entries])
+        if matched:
+            return matched
     env_vendor = str(env.get("LLM_VENDOR", "")).strip().lower()
     if env_vendor in KNOWN_VENDORS:
         return env_vendor
@@ -620,9 +633,9 @@ def detect_vendor(
         ancestors = get_process_ancestor_names()
 
     joined = " ".join(ancestors)
-    for vendor, markers in LLM_MARKERS:
-        if any(marker in joined for marker in markers):
-            return vendor
+    matched = match_llm_marker(joined, ancestors)
+    if matched:
+        return matched
 
     env_vendor = str(active_env.get("LLM_VENDOR", "")).strip().lower()
     if env_vendor in KNOWN_VENDORS:
@@ -746,9 +759,9 @@ def web_actor(names: list[str]) -> str:
     A browser without an LLM ancestor counts as `owner`.
     """
     joined = " ".join(names)
-    for vendor, markers in LLM_MARKERS:
-        if any(marker in joined for marker in markers):
-            return vendor
+    matched = match_llm_marker(joined, names)
+    if matched:
+        return matched
     if any(name in BROWSER_NAMES for name in names):
         return "owner"
     return detect_vendor(names, env={})

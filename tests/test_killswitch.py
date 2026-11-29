@@ -400,6 +400,18 @@ class AgensiStandaloneGateTests(BaseTestCase):
             "unknown_llm",
         )
 
+    def test_agy_binary_detected_as_antigravity_without_false_positives(self) -> None:
+        self.assertEqual(
+            ancestry.detect_vendor(ancestors=["python", "bash", "/usr/local/bin/agy", "systemd"], env={}),
+            "antigravity",
+        )
+        self.assertEqual(
+            ancestry.detect_vendor(ancestors=["python.exe", "powershell.exe", "agy.exe"], env={}),
+            "antigravity",
+        )
+        # Must NOT false-positive on words containing 'agy' like 'strategy'
+        self.assertIsNone(ancestry.match_llm_marker("python strategy.py bash", ["python", "bash"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
