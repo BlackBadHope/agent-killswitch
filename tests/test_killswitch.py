@@ -118,8 +118,32 @@ class PosixAndMacOSAncestryTests(BaseTestCase):
         self.assertEqual(ancestry.classify_linux(detached_shell, {}), "unknown_llm")
         self.assertEqual(ancestry.classify_linux(detached_shell, {"CLAUDECODE": "1"}), "claude")
 
+        # Non-interactive SSH (no SSH_TTY / no TTY) must stay fail-closed.
         ssh_session = [("python", "killswitch.py"), ("bash", "/bin/bash"), ("sshd", "/usr/sbin/sshd"), ("systemd", "")]
-        self.assertEqual(ancestry.classify_linux(ssh_session, {}), "unknown_llm")
+        self.assertEqual(ancestry.classify_linux(ssh_session, {}, is_tty=False), "unknown_llm")
+        self.assertEqual(ancestry.classify_linux(ssh_session, {"SSH_TTY": "/dev/pts/0"}, is_tty=False), "unknown_llm")
+        self.assertEqual(ancestry.classify_linux(ssh_session, {}, is_tty=True), "unknown_llm")
+
+        # Interactive human SSH (OpenSSH 9.8+ sshd-session or sshd + SSH_TTY + TTY) -> owner.
+        ssh_interactive = [
+            ("python", "killswitch.py"),
+            ("bash", "/bin/bash"),
+            ("sshd-session", "/usr/lib/openssh/sshd-session"),
+            ("sshd", "/usr/sbin/sshd"),
+            ("systemd", "/sbin/init"),
+        ]
+        self.assertEqual(ancestry.classify_linux(ssh_interactive, {"SSH_TTY": "/dev/pts/1"}, is_tty=True), "owner")
+        self.assertEqual(ancestry.classify_linux(ssh_session, {"SSH_TTY": "/dev/pts/0"}, is_tty=True), "owner")
+        # LLM inside interactive SSH still classifies as LLM, never owner.
+        self.assertEqual(
+            ancestry.classify_linux(ssh_interactive, {"SSH_TTY": "/dev/pts/1", "CLAUDECODE": "1"}, is_tty=True),
+            "claude",
+        )
+        # Spoofed SSH_TTY on detached shell without sshd ancestry stays fail-closed.
+        self.assertEqual(
+            ancestry.classify_linux(detached_shell, {"SSH_TTY": "/dev/pts/1"}, is_tty=True),
+            "unknown_llm",
+        )
 
     def test_macos_ps_parsing_and_walk(self) -> None:
         ps_out = (
@@ -348,6 +372,33 @@ class AgensiStandaloneGateTests(BaseTestCase):
             check=False,
         )
         self.assertEqual(res_check.returncode, 3)
+
+    def test_agensi_ssh_interactive_vs_noninteractive(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("killswitch_gate_mod", AGENSI_SCRIPT)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        ssh_chain = ["python", "bash", "sshd-session", "sshd", "systemd"]
+        self.assertEqual(mod.detect_caller(ancestors=ssh_chain, env={}, is_tty=False)[0], "unknown_llm")
+        self.assertEqual(
+            mod.detect_caller(ancestors=ssh_chain, env={"SSH_TTY": "/dev/pts/0"}, is_tty=False)[0],
+            "unknown_llm",
+        )
+        self.assertEqual(
+            mod.detect_caller(ancestors=ssh_chain, env={"SSH_TTY": "/dev/pts/0"}, is_tty=True)[0],
+            "owner",
+        )
+        self.assertEqual(
+            mod.detect_caller(ancestors=ssh_chain, env={"SSH_TTY": "/dev/pts/0", "CLAUDECODE": "1"}, is_tty=True)[0],
+            "claude",
+        )
+        self.assertEqual(
+            mod.detect_caller(ancestors=["python", "bash", "systemd"], env={"SSH_TTY": "/dev/pts/0"}, is_tty=True)[0],
+            "unknown_llm",
+        )
 
 
 if __name__ == "__main__":

@@ -75,6 +75,7 @@ WIN_NEUTRAL = WIN_SHELLS | WIN_UI | WIN_SERVICES | {
     "sihost.exe",
 }
 POSIX_SHELLS = {"bash", "sh", "dash", "zsh", "fish", "ksh"}
+POSIX_SSH_DAEMONS = {"sshd", "sshd-session"}
 POSIX_TERMS = {
     "login",
     "agetty",
@@ -190,30 +191,48 @@ def _posix_ancestors() -> list[str]:
     return out
 
 
-def detect_caller() -> tuple[str, list[str]]:
-    ancestors = _windows_ancestors() if os.name == "nt" else _posix_ancestors()
+def _stdin_is_tty() -> bool:
+    try:
+        return bool(sys.stdin and sys.stdin.isatty())
+    except (OSError, ValueError):
+        return False
+
+
+def detect_caller(
+    ancestors: list[str] | None = None,
+    env: dict[str, str] | None = None,
+    is_tty: bool | None = None,
+) -> tuple[str, list[str]]:
+    active_env = os.environ if env is None else env
+    if ancestors is None:
+        ancestors = _windows_ancestors() if os.name == "nt" else _posix_ancestors()
     joined = " ".join(ancestors)
     for vendor, markers in LLM_MARKERS:
         if any(m in joined for m in markers):
             return vendor, ancestors
-    env_vendor = str(os.environ.get("LLM_VENDOR", "")).strip().lower()
+    env_vendor = str(active_env.get("LLM_VENDOR", "")).strip().lower()
     if env_vendor in KNOWN_VENDORS:
         return env_vendor, ancestors
     if (
-        str(os.environ.get("CLAUDECODE", "")).strip() == "1"
-        or str(os.environ.get("AI_AGENT", "")).strip().lower().startswith("claude-code")
-        or bool(str(os.environ.get("CLAUDE_CODE_ENTRYPOINT", "")).strip())
+        str(active_env.get("CLAUDECODE", "")).strip() == "1"
+        or str(active_env.get("AI_AGENT", "")).strip().lower().startswith("claude-code")
+        or bool(str(active_env.get("CLAUDE_CODE_ENTRYPOINT", "")).strip())
     ):
         return "claude", ancestors
     if not ancestors:
         return "unknown_llm", ancestors
-    if os.name == "nt":
+    if os.name == "nt" and not any(n in POSIX_ROOTS for n in ancestors):
         if all(n in WIN_NEUTRAL for n in ancestors) and any(n in WIN_UI for n in ancestors):
             if ancestors[-1] not in WIN_SHELLS:
                 return "owner", ancestors
         return "unknown_llm", ancestors
     if all(n in POSIX_NEUTRAL for n in ancestors) and any(n in POSIX_TERMS for n in ancestors):
         return "owner", ancestors
+    ssh_allowed = POSIX_NEUTRAL | POSIX_SSH_DAEMONS
+    if all(n in ssh_allowed for n in ancestors) and any(n in POSIX_SSH_DAEMONS for n in ancestors):
+        tty_active = _stdin_is_tty() if is_tty is None else bool(is_tty)
+        if tty_active and str(active_env.get("SSH_TTY", "")).strip():
+            return "owner", ancestors
     return "unknown_llm", ancestors
 
 

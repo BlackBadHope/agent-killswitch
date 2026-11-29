@@ -95,6 +95,7 @@ POSIX_MAX_DEPTH = 64
 _PYTHON_NAME_RE = re.compile(r"python[0-9.]*")
 
 POSIX_SHELLS = {"bash", "sh", "dash", "zsh", "fish", "ksh", "tcsh"}
+POSIX_SSH_DAEMONS = {"sshd", "sshd-session"}
 LINUX_TERMINALS = {
     "login",
     "agetty",
@@ -507,6 +508,13 @@ def claude_code_env(env: Mapping[str, Any]) -> bool:
     )
 
 
+def _stdin_is_tty() -> bool:
+    try:
+        return bool(sys.stdin and sys.stdin.isatty())
+    except (OSError, ValueError):
+        return False
+
+
 def _classify_posix(
     entries: list[tuple[str, str]] | None,
     env: Mapping[str, Any],
@@ -514,6 +522,7 @@ def _classify_posix(
     terminals: set[str],
     roots: set[str],
     neutral: set[str],
+    is_tty: bool | None = None,
 ) -> str:
     if entries:
         joined = " ".join(text for _name, text in entries)
@@ -530,34 +539,56 @@ def _classify_posix(
     names = [name for name, _text in entries]
     if names[0] == "python":
         names = names[1:]
-    if not names or not all(name in neutral for name in names):
+    if not names:
         return "unknown_llm"
-    if any(name in terminals for name in names):
-        return "owner"
-    if any(name in POSIX_SHELLS for name in names):
+    if all(name in neutral for name in names):
+        if any(name in terminals for name in names):
+            return "owner"
+        if any(name in POSIX_SHELLS for name in names):
+            return "unknown_llm"
+        if names[-1] in roots:
+            return "service"
         return "unknown_llm"
-    if names[-1] in roots:
-        return "service"
+    # Interactive human SSH session: requires verified sshd/sshd-session ancestry,
+    # SSH_TTY env, and an attached TTY. Non-interactive `ssh host "cmd"` stays
+    # fail-closed as unknown_llm so remote LLM commands cannot restore access.
+    ssh_allowed = neutral | POSIX_SSH_DAEMONS
+    if all(name in ssh_allowed for name in names) and any(name in POSIX_SSH_DAEMONS for name in names):
+        tty_active = _stdin_is_tty() if is_tty is None else bool(is_tty)
+        if tty_active and str(env.get("SSH_TTY", "")).strip():
+            return "owner"
     return "unknown_llm"
 
 
-def classify_linux(entries: list[tuple[str, str]] | None, env: Mapping[str, Any]) -> str:
+def classify_linux(
+    entries: list[tuple[str, str]] | None,
+    env: Mapping[str, Any],
+    *,
+    is_tty: bool | None = None,
+) -> str:
     return _classify_posix(
         entries,
         env,
         terminals=LINUX_TERMINALS,
         roots=LINUX_ROOTS,
         neutral=LINUX_NEUTRAL,
+        is_tty=is_tty,
     )
 
 
-def classify_macos(entries: list[tuple[str, str]] | None, env: Mapping[str, Any]) -> str:
+def classify_macos(
+    entries: list[tuple[str, str]] | None,
+    env: Mapping[str, Any],
+    *,
+    is_tty: bool | None = None,
+) -> str:
     return _classify_posix(
         entries,
         env,
         terminals=MACOS_TERMINALS,
         roots=MACOS_ROOTS,
         neutral=MACOS_NEUTRAL,
+        is_tty=is_tty,
     )
 
 

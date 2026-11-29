@@ -147,7 +147,14 @@ sudo install -d -m 0755 /etc/agent-killswitch
 sudo AGENT_KILLSWITCH_STATE=/etc/agent-killswitch/state.json agent-killswitch status
 ```
 
-### 3. Corrupt `state.json` Fail-Closed Behavior
+### 3. Interactive SSH Sessions vs Non-Interactive `ssh host "cmd"`
+
+On Linux/macOS servers accessed via SSH (including Ubuntu 25.04+/26.04 OpenSSH 9.8+ `sshd-session`):
+
+- **Interactive human SSH login** (`ssh user@server` with an allocated PTY: `SSH_TTY` set, `stdin.isatty() == True`, and no LLM ancestor/env) is recognized as `owner` so you can run `resume`, `on`, and `scope-on`.
+- **Non-interactive remote SSH commands** (`ssh -o BatchMode=yes server "agent-killswitch resume"`, piped stdin, or missing `SSH_TTY`) fail **closed** as `unknown_llm` (`exit 3`) by design so remote agents cannot restore access over SSH.
+
+### 4. Corrupt `state.json` Fail-Closed Behavior
 
 If `state.json` is truncated or contains invalid JSON, `agent-killswitch` fails **closed** (Master Panic active, exit `3`) by design. From an interactive human owner shell (no LLM ancestor), inspect or recreate the file:
 
@@ -156,7 +163,7 @@ rm -f ~/.agent-killswitch/state.json
 python3 killswitch.py status
 ```
 
-### 4. Clean Uninstall / Reset-to-Zero
+### 5. Clean Uninstall / Reset-to-Zero
 
 `agent-killswitch` installs no background daemons, services, or kernel drivers. To remove it completely and reset to zero:
 
