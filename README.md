@@ -1,5 +1,7 @@
 # agent-killswitch
 
+[![CI](https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml/badge.svg)](https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml)
+
 **An OS process-tree emergency killswitch for autonomous AI coding agents** (Claude Code, Codex CLI, Cursor, Antigravity, Aider, Copilot, Windsurf, Gemini CLI, Grok).
 
 - **Zero runtime dependencies** — pure Python 3.10+ standard library.
