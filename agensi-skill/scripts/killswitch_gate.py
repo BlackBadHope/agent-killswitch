@@ -259,7 +259,7 @@ def save_state(path: Path, state: dict[str, Any], actor: str) -> None:
     os.replace(tmp, path)
 
 
-def load_state(path: Path) -> dict[str, Any]:
+def load_state(path: Path, *, create: bool = True) -> dict[str, Any]:
     if not path.exists():
         state: dict[str, Any] = {
             "schema": SCHEMA,
@@ -268,7 +268,8 @@ def load_state(path: Path) -> dict[str, Any]:
             "vendors": {v: {"enabled": True, "reason": "default"} for v in KNOWN_VENDORS},
             "scopes": dict(DEFAULT_SCOPES),
         }
-        save_state(path, state, "init")
+        if create:
+            save_state(path, state, "init")
         return state
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -292,7 +293,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="killswitch_gate", description="Standalone AI agent killswitch gate.")
     ap.add_argument("--state", help="Override state JSON path")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("status")
+    p_st = sub.add_parser("status")
+    p_st.add_argument("--json", action="store_true", help="Emit JSON output (default)")
     p_chk = sub.add_parser("check")
     p_chk.add_argument("--action", default="any")
     p_chk.add_argument("--target", default="")
@@ -310,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     path = state_path(args.state)
-    state = load_state(path)
+    state = load_state(path, create=args.cmd not in ("status", "check"))
     caller, chain = detect_caller()
 
     if args.cmd == "status":
