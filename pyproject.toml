@@ -4,26 +4,46 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-killswitch"
-version = "0.1.0"
-description = "OS process-tree killswitch for autonomous AI coding agents (Claude Code, Codex CLI, Cursor, Antigravity)."
+version = "0.2.0"
+description = "OS process-tree killswitch, 1-command hook auto-installer, and OS network/ACL/freeze cutoff for autonomous AI coding agents."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
 authors = [{name = "BlackBadHope"}]
-keywords = ["ai-agents", "claude-code", "codex", "cursor", "killswitch", "security", "governance"]
+keywords = [
+  "ai-agents",
+  "claude-code",
+  "codex",
+  "cursor",
+  "antigravity",
+  "killswitch",
+  "firewall",
+  "security",
+  "governance",
+]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
   "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
   "License :: OSI Approved :: MIT License",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
   "Operating System :: MacOS",
+  "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Security",
+  "Topic :: System :: Systems Administration",
 ]
+
+[project.urls]
+Homepage = "https://github.com/BlackBadHope/agent-killswitch"
+Repository = "https://github.com/BlackBadHope/agent-killswitch"
+Issues = "https://github.com/BlackBadHope/agent-killswitch/issues"
 
 [project.scripts]
 agent-killswitch = "agent_killswitch.core:main"

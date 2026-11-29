@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import ancestry
+from . import ancestry, hooks, network
 
 SCHEMA = "agent-killswitch/v1"
 EXIT_ALLOWED = 0
@@ -334,33 +334,407 @@ def cmd_set_scope(args: argparse.Namespace, enabled: bool) -> int:
     return 0
 
 
+def _effective_state(args: argparse.Namespace) -> str | None:
+    return getattr(args, "sub_state", None) or getattr(args, "state", None)
+
+
 def cmd_panic(args: argparse.Namespace) -> int:
-    path = state_path(args.state)
-    state = load_state(path)
+    path = state_path(_effective_state(args))
     actor = ancestry.detect_vendor()
-    state["master_panic"] = True
-    state["note"] = args.reason or f"EMERGENCY PANIC TRIGGERED BY {actor.upper()}"
-    save_state(path, state, actor=f"{actor}-panic")
-    log_audit_event("panic_triggered", {"reason": state["note"], "actor": actor})
-    print("!" * 68)
-    print("  MASTER KILLSWITCH ACTIVATED: ALL AI AGENT ACCESS IS CUT OFF")
-    print(f"  Reason: {state['note']}")
-    print("!" * 68)
-    return 0
+    dry_run = bool(getattr(args, "dry_run", False))
+    want_network = bool(getattr(args, "network", False))
+    want_freeze = bool(getattr(args, "freeze", False))
+    note = args.reason or f"EMERGENCY PANIC TRIGGERED BY {actor.upper()}"
+
+    if not dry_run:
+        state = load_state(path)
+        state["master_panic"] = True
+        state["note"] = note
+        save_state(path, state, actor=f"{actor}-panic")
+        log_audit_event(
+            "panic_triggered",
+            {"reason": note, "actor": actor, "network": want_network, "freeze": want_freeze},
+        )
+        print("!" * 68)
+        print("  MASTER KILLSWITCH ACTIVATED: ALL AI AGENT ACCESS IS CUT OFF")
+        print(f"  Reason: {note}")
+        print("!" * 68)
+    else:
+        print(f"[DRY-RUN] Would activate Master Panic in {path} (reason: {note})")
+
+    rc = 0
+    if want_network:
+        try:
+            plan = network.net_cut(
+                endpoints_file=getattr(args, "endpoints_file", None),
+                allow_hosts=getattr(args, "allow_host", None),
+                block_binaries=getattr(args, "block_binaries", None),
+                dry_run=dry_run,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"agent-killswitch: net-cut error: {exc}", file=sys.stderr)
+            return 2
+        _print_network_plan(plan, as_json=False)
+        if not plan.ok:
+            rc = 1
+        elif not dry_run:
+            log_audit_event("net_cut", {"actor": actor, "backend": plan.backend, "via": "panic"})
+
+    if want_freeze:
+        try:
+            res = network.freeze_or_thaw_agents(
+                thaw=False,
+                vendor_filter=getattr(args, "vendor", None),
+                dry_run=dry_run,
+            )
+        except ValueError as exc:
+            print(f"agent-killswitch: freeze error: {exc}", file=sys.stderr)
+            return 2
+        _print_freeze_result(res, as_json=False)
+        if not res.get("ok", True):
+            rc = 1
+        elif not dry_run:
+            log_audit_event("freeze", {"actor": actor, "count": len(res.get("affected", [])), "via": "panic"})
+
+    return rc
 
 
 def cmd_resume(args: argparse.Namespace) -> int:
     if admin_actor("resume", owner_only=True) is None:
         return EXIT_REFUSED
-    path = state_path(args.state)
-    state = load_state(path)
-    state["master_panic"] = False
-    state["note"] = args.reason or "Normal operations resumed by owner"
-    save_state(path, state, actor="owner-resume")
-    log_audit_event("panic_cleared", {"reason": state["note"]})
-    print("=" * 68)
-    print("  Master Panic CLEARED. Returned to per-vendor policy.")
-    print("=" * 68)
+    path = state_path(_effective_state(args))
+    dry_run = bool(getattr(args, "dry_run", False))
+    want_network = bool(getattr(args, "network", False))
+    want_thaw = bool(getattr(args, "thaw", False))
+    note = args.reason or "Normal operations resumed by owner"
+
+    if not dry_run:
+        state = load_state(path)
+        state["master_panic"] = False
+        state["note"] = note
+        save_state(path, state, actor="owner-resume")
+        log_audit_event("panic_cleared", {"reason": note, "network": want_network, "thaw": want_thaw})
+        print("=" * 68)
+        print("  Master Panic CLEARED. Returned to per-vendor policy.")
+        print("=" * 68)
+    else:
+        print(f"[DRY-RUN] Would clear Master Panic in {path} (reason: {note})")
+
+    rc = 0
+    if want_network:
+        plan = network.net_restore(dry_run=dry_run)
+        _print_network_plan(plan, as_json=False)
+        if not plan.ok:
+            rc = 1
+        elif not dry_run:
+            log_audit_event("net_restore", {"actor": "owner", "backend": plan.backend, "via": "resume"})
+
+    if want_thaw:
+        try:
+            res = network.freeze_or_thaw_agents(
+                thaw=True,
+                vendor_filter=getattr(args, "vendor", None),
+                dry_run=dry_run,
+            )
+        except ValueError as exc:
+            print(f"agent-killswitch: thaw error: {exc}", file=sys.stderr)
+            return 2
+        _print_freeze_result(res, as_json=False)
+        if not res.get("ok", True):
+            rc = 1
+        elif not dry_run:
+            log_audit_event("thaw", {"actor": "owner", "count": len(res.get("affected", [])), "via": "resume"})
+
+    return rc
+
+
+def _print_hook_results(
+    action: str,
+    results: list[hooks.HookResult],
+    *,
+    dry_run: bool,
+    as_json: bool,
+    home: Path,
+) -> int:
+    had_error = any(r.status == "error" for r in results)
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "action": action,
+                    "dry_run": dry_run,
+                    "home": str(home),
+                    "ok": not had_error,
+                    "results": [r.to_dict() for r in results],
+                },
+                indent=2,
+            )
+        )
+        return 1 if had_error else 0
+
+    prefix = "[DRY-RUN] " if dry_run else ""
+    for item in results:
+        suffix = f" (backup: {item.backup})" if item.backup else ""
+        if item.error:
+            print(f"{prefix}{item.target:<12} ERROR: {item.path} — {item.error}", file=sys.stderr)
+        else:
+            print(f"{prefix}{item.target:<12} {item.status:<16} {item.path}{suffix}")
+    return 1 if had_error else 0
+
+
+def cmd_install_hooks(args: argparse.Namespace) -> int:
+    if getattr(args, "uninstall", False):
+        return cmd_uninstall_hooks(args)
+    targets = hooks.select_targets(
+        claude=bool(args.claude),
+        codex=bool(args.codex),
+        cursor=bool(args.cursor),
+        antigravity=bool(args.antigravity),
+        all_targets=bool(args.all),
+    )
+    if not targets:
+        print(
+            "agent-killswitch: specify at least one target "
+            "(--claude, --codex, --cursor, --antigravity) or --all",
+            file=sys.stderr,
+        )
+        return 2
+    home = hooks.resolve_home(args.home)
+    try:
+        results = hooks.install_hooks(
+            targets,
+            home_override=home,
+            state_override=_effective_state(args),
+            action=getattr(args, "action", None),
+            dry_run=bool(args.dry_run),
+        )
+    except ValueError as exc:
+        print(f"agent-killswitch: {exc}", file=sys.stderr)
+        return 2
+
+    if not args.dry_run and any(r.changed for r in results):
+        log_audit_event(
+            "hooks_install",
+            {
+                "actor": ancestry.detect_vendor(),
+                "targets": [r.target for r in results if r.changed],
+                "home": str(home),
+            },
+        )
+    return _print_hook_results("install-hooks", results, dry_run=bool(args.dry_run), as_json=bool(args.json), home=home)
+
+
+def cmd_uninstall_hooks(args: argparse.Namespace) -> int:
+    if admin_actor("uninstall-hooks", owner_only=True) is None:
+        return EXIT_REFUSED
+    targets = hooks.select_targets(
+        claude=bool(args.claude),
+        codex=bool(args.codex),
+        cursor=bool(args.cursor),
+        antigravity=bool(args.antigravity),
+        all_targets=bool(args.all),
+    )
+    if not targets:
+        print(
+            "agent-killswitch: specify at least one target "
+            "(--claude, --codex, --cursor, --antigravity) or --all",
+            file=sys.stderr,
+        )
+        return 2
+    home = hooks.resolve_home(args.home)
+    results = hooks.uninstall_hooks(targets, home_override=home, dry_run=bool(args.dry_run))
+    if not args.dry_run and any(r.changed for r in results):
+        log_audit_event(
+            "hooks_uninstall",
+            {
+                "actor": "owner",
+                "targets": [r.target for r in results if r.changed],
+                "home": str(home),
+            },
+        )
+    return _print_hook_results(
+        "uninstall-hooks",
+        results,
+        dry_run=bool(args.dry_run),
+        as_json=bool(args.json),
+        home=home,
+    )
+
+
+def _print_network_plan(plan: network.NetworkPlan, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(plan.to_dict(), indent=2))
+        return
+    prefix = "[DRY-RUN] " if plan.dry_run and plan.action != "net-status" else ""
+    if plan.action == "net-status":
+        status_str = "ACTIVE (LLM API CUTOFF ENGAGED)" if plan.active else "INACTIVE"
+        print(f"agent-killswitch net-status [{plan.platform}/{plan.backend}]: {status_str}")
+        if plan.active_rules:
+            print(f"  Active rules ({len(plan.active_rules)}): {', '.join(plan.active_rules[:8])}")
+        return
+    if not plan.ok:
+        print(f"agent-killswitch {plan.action}: ERROR: {plan.error}", file=sys.stderr)
+        return
+    print(f"{prefix}agent-killswitch {plan.action} [{plan.platform}/{plan.backend}]: OK")
+    if plan.action == "net-cut":
+        print(
+            f"  Blocked IPs: {len(plan.blocked_ipv4)} IPv4, {len(plan.blocked_ipv6)} IPv6 "
+            f"across {len(plan.blocked_hosts)} host(s)"
+        )
+        print(f"  Anti-lockout preserved: loopback, SSH:22, DNS:53, {', '.join(plan.allowed_hosts)}")
+        if plan.unresolved_hosts:
+            print(f"  Unresolved hosts: {', '.join(plan.unresolved_hosts)}")
+    for warning in plan.warnings:
+        print(f"  Warning: {warning}")
+    if plan.dry_run:
+        if plan.ruleset:
+            print("--- Planned Ruleset ---")
+            print(plan.ruleset.rstrip())
+        if plan.commands:
+            print("--- Planned Commands ---")
+            for cmd in plan.commands:
+                print(f"  {' '.join(cmd)}")
+
+
+def cmd_net_cut(args: argparse.Namespace) -> int:
+    try:
+        plan = network.net_cut(
+            endpoints_file=args.endpoints_file,
+            allow_hosts=args.allow_host,
+            block_binaries=args.block_binaries,
+            dry_run=bool(args.dry_run),
+        )
+    except (OSError, ValueError) as exc:
+        print(f"agent-killswitch: net-cut invalid input: {exc}", file=sys.stderr)
+        return 2
+    _print_network_plan(plan, as_json=bool(args.json))
+    if not plan.ok:
+        return 1
+    if not args.dry_run:
+        log_audit_event(
+            "net_cut",
+            {
+                "actor": ancestry.detect_vendor(),
+                "platform": plan.platform,
+                "backend": plan.backend,
+                "blocked_ipv4": len(plan.blocked_ipv4),
+                "blocked_ipv6": len(plan.blocked_ipv6),
+            },
+        )
+    return 0
+
+
+def cmd_net_restore(args: argparse.Namespace) -> int:
+    if admin_actor("net-restore", owner_only=True) is None:
+        return EXIT_REFUSED
+    plan = network.net_restore(dry_run=bool(args.dry_run))
+    _print_network_plan(plan, as_json=bool(args.json))
+    if not plan.ok:
+        return 1
+    if not args.dry_run:
+        log_audit_event("net_restore", {"actor": "owner", "platform": plan.platform, "backend": plan.backend})
+    return 0
+
+
+def cmd_net_status(args: argparse.Namespace) -> int:
+    plan = network.net_status()
+    _print_network_plan(plan, as_json=bool(args.json))
+    return 0
+
+
+def _print_freeze_result(res: dict[str, Any], *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(res, indent=2))
+        return
+    prefix = "[DRY-RUN] " if res.get("dry_run") else ""
+    action = res["action"]
+    matched = res.get("matched", [])
+    if not res.get("supported", True):
+        print(f"{prefix}agent-killswitch {action} [{res['platform']}]: {len(matched)} agent process(es) matched")
+        print(f"  Note: {res.get('note', '')}")
+        for cmd in res.get("safe_plan_commands", []):
+            print(f"  {cmd}")
+        return
+    affected = res.get("affected", [])
+    failed = res.get("failed", [])
+    print(
+        f"{prefix}agent-killswitch {action} [{res['platform']}/{res['signal']}]: "
+        f"{len(affected)} process(es) handled, {len(failed)} failed"
+    )
+    for item in affected:
+        print(f"  PID {item['pid']:<7} [{item['vendor']}] {item['name']} ({item['status']})")
+    for item in failed:
+        print(f"  PID {item['pid']:<7} [{item['vendor']}] FAILED: {item['error']}", file=sys.stderr)
+
+
+def cmd_freeze(args: argparse.Namespace) -> int:
+    try:
+        res = network.freeze_or_thaw_agents(
+            thaw=False,
+            vendor_filter=args.vendor,
+            dry_run=bool(args.dry_run),
+        )
+    except ValueError as exc:
+        print(f"agent-killswitch: freeze invalid input: {exc}", file=sys.stderr)
+        return 2
+    _print_freeze_result(res, as_json=bool(args.json))
+    if not args.dry_run and res.get("supported"):
+        log_audit_event(
+            "freeze",
+            {
+                "actor": ancestry.detect_vendor(),
+                "vendor_filter": args.vendor,
+                "count": len(res.get("affected", [])),
+            },
+        )
+    return 0 if res.get("ok", True) else 1
+
+
+def cmd_thaw(args: argparse.Namespace) -> int:
+    if admin_actor("thaw", owner_only=True) is None:
+        return EXIT_REFUSED
+    try:
+        res = network.freeze_or_thaw_agents(
+            thaw=True,
+            vendor_filter=args.vendor,
+            dry_run=bool(args.dry_run),
+        )
+    except ValueError as exc:
+        print(f"agent-killswitch: thaw invalid input: {exc}", file=sys.stderr)
+        return 2
+    _print_freeze_result(res, as_json=bool(args.json))
+    if not args.dry_run and res.get("supported"):
+        log_audit_event(
+            "thaw",
+            {
+                "actor": "owner",
+                "vendor_filter": args.vendor,
+                "count": len(res.get("affected", [])),
+            },
+        )
+    return 0 if res.get("ok", True) else 1
+
+
+def cmd_harden(args: argparse.Namespace) -> int:
+    path = state_path(_effective_state(args))
+    res = network.harden_state(path, dry_run=bool(args.dry_run))
+    if args.json:
+        print(json.dumps(res, indent=2))
+    elif not res["ok"]:
+        print(f"agent-killswitch harden: ERROR: {res['error']}", file=sys.stderr)
+    else:
+        prefix = "[DRY-RUN] " if args.dry_run else ""
+        print(f"{prefix}agent-killswitch harden [{res['platform']}]: {res['state_file']}")
+        for cmd in res["commands"]:
+            print(f"  {' '.join(cmd)}")
+        if args.dry_run and res.get("rollback_commands"):
+            print("--- Rollback Commands ---")
+            for cmd in res["rollback_commands"]:
+                print(f"  {' '.join(cmd)}")
+    if not res["ok"]:
+        return 1
+    if not args.dry_run:
+        log_audit_event("harden", {"actor": ancestry.detect_vendor(), "state_file": str(path)})
     return 0
 
 
@@ -440,10 +814,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_panic = sub.add_parser("panic", help="MASTER RED BUTTON: block all AI agents immediately")
     p_panic.add_argument("--reason", help="Audit log reason")
+    p_panic.add_argument("--network", action="store_true", help="Also apply OS-level LLM API network cutoff")
+    p_panic.add_argument("--freeze", action="store_true", help="Also freeze running AI agent processes (SIGSTOP)")
+    p_panic.add_argument("--endpoints-file", help="Optional custom endpoints file for --network")
+    p_panic.add_argument("--allow-host", action="append", help="Extra host to keep allowed with --network")
+    p_panic.add_argument("--block-binaries", action="append", help="Windows executable path(s) to block with --network")
+    p_panic.add_argument("--vendor", help="Optional vendor filter when using --freeze")
+    p_panic.add_argument("--dry-run", action="store_true", help="Preview panic/network/freeze actions without mutating")
     p_panic.set_defaults(func=cmd_panic)
 
     p_resume = sub.add_parser("resume", help="Clear master panic (owner-only)")
     p_resume.add_argument("--reason", help="Audit log reason")
+    p_resume.add_argument("--network", action="store_true", help="Also remove OS-level LLM API network cutoff")
+    p_resume.add_argument("--thaw", action="store_true", help="Also resume frozen AI agent processes (SIGCONT)")
+    p_resume.add_argument("--vendor", help="Optional vendor filter when using --thaw")
+    p_resume.add_argument("--dry-run", action="store_true", help="Preview resume/restore/thaw actions without mutating")
     p_resume.set_defaults(func=cmd_resume)
 
     p_check = sub.add_parser("check", help="Gate check for hooks/scripts (exit 0 allowed, 3 refused)")
@@ -463,6 +848,70 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     p_serve.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
     p_serve.set_defaults(func=cmd_serve)
+
+    p_ih = sub.add_parser("install-hooks", help="Auto-install PreToolUse hooks for AI coding agents")
+    p_ih.add_argument("--claude", action="store_true", help="Install hook into ~/.claude/settings.json")
+    p_ih.add_argument("--codex", action="store_true", help="Install hook into ~/.codex/hooks.json")
+    p_ih.add_argument("--cursor", action="store_true", help="Install hook into ~/.cursor/hooks.json")
+    p_ih.add_argument("--antigravity", action="store_true", help="Install hook into ~/.gemini/settings.json")
+    p_ih.add_argument("--all", action="store_true", help="Install hooks for all supported agents")
+    p_ih.add_argument("--state", dest="sub_state", help="Embed custom state JSON path in hook command")
+    p_ih.add_argument("--action", help="Optional action scope passed to `agent-killswitch check --action`")
+    p_ih.add_argument("--home", help="Override home directory (for hermetic/testing installs)")
+    p_ih.add_argument("--uninstall", action="store_true", help="Alias for `uninstall-hooks` (owner-only)")
+    p_ih.add_argument("--dry-run", action="store_true", help="Preview changes without modifying config files")
+    p_ih.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_ih.set_defaults(func=cmd_install_hooks)
+
+    p_uh = sub.add_parser("uninstall-hooks", help="Cleanly remove agent-killswitch hooks (owner-only)")
+    p_uh.add_argument("--claude", action="store_true", help="Remove hook from ~/.claude/settings.json")
+    p_uh.add_argument("--codex", action="store_true", help="Remove hook from ~/.codex/hooks.json")
+    p_uh.add_argument("--cursor", action="store_true", help="Remove hook from ~/.cursor/hooks.json")
+    p_uh.add_argument("--antigravity", action="store_true", help="Remove hook from ~/.gemini/settings.json")
+    p_uh.add_argument("--all", action="store_true", help="Remove hooks from all supported agents")
+    p_uh.add_argument("--home", help="Override home directory (for hermetic/testing uninstalls)")
+    p_uh.add_argument("--dry-run", action="store_true", help="Preview removals without modifying config files")
+    p_uh.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_uh.set_defaults(func=cmd_uninstall_hooks)
+
+    p_nc = sub.add_parser("net-cut", help="OS-level outbound firewall cutoff for LLM API endpoints")
+    p_nc.add_argument("--endpoints-file", help="Path to newline-delimited extra LLM hostnames/IPs to block")
+    p_nc.add_argument("--allow-host", action="append", help="Hostname/IP to explicitly keep allowed (repeatable)")
+    p_nc.add_argument(
+        "--block-binaries",
+        action="append",
+        help="Windows executable path to block outbound (repeatable)",
+    )
+    p_nc.add_argument("--dry-run", action="store_true", help="Generate and print ruleset/commands without applying")
+    p_nc.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_nc.set_defaults(func=cmd_net_cut)
+
+    p_nr = sub.add_parser("net-restore", help="Remove OS-level LLM API firewall cutoff (owner-only)")
+    p_nr.add_argument("--dry-run", action="store_true", help="Preview restore commands without executing")
+    p_nr.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_nr.set_defaults(func=cmd_net_restore)
+
+    p_ns = sub.add_parser("net-status", help="Read-only inspection of OS network cutoff rules (zero-write)")
+    p_ns.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_ns.set_defaults(func=cmd_net_status)
+
+    p_fr = sub.add_parser("freeze", help="Freeze running AI agent processes (SIGSTOP on POSIX)")
+    p_fr.add_argument("--vendor", help="Only freeze processes matching this vendor (e.g. claude, codex)")
+    p_fr.add_argument("--dry-run", action="store_true", help="List matched agent processes without sending signals")
+    p_fr.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_fr.set_defaults(func=cmd_freeze)
+
+    p_th = sub.add_parser("thaw", help="Resume frozen AI agent processes (SIGCONT on POSIX, owner-only)")
+    p_th.add_argument("--vendor", help="Only resume processes matching this vendor")
+    p_th.add_argument("--dry-run", action="store_true", help="List matched agent processes without sending signals")
+    p_th.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_th.set_defaults(func=cmd_thaw)
+
+    p_hd = sub.add_parser("harden", help="Harden OS-level ACLs on state directory & state.json (read-only for agents)")
+    p_hd.add_argument("--state", dest="sub_state", help="Override state JSON path to harden")
+    p_hd.add_argument("--dry-run", action="store_true", help="Print hardening and rollback commands without executing")
+    p_hd.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_hd.set_defaults(func=cmd_harden)
 
     return parser
 
