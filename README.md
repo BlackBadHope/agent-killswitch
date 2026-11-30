@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml/badge.svg)](https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/integrity-killswitch.svg)](https://pypi.org/project/integrity-killswitch/)
+[![Glama MCP Server](https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch/badge)](https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch)
 
 **An OS process-tree emergency killswitch, Cloud PANIC sync gate, and OS firewall/ACL/freeze cutoff for autonomous AI coding agents** (Claude Code, Codex CLI, Cursor, Gemini CLI, Antigravity, Aider, Copilot, Windsurf, Grok).
 
