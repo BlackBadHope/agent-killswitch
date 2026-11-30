@@ -2,38 +2,51 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.BlackBadHope/agent-killswitch",
   "title": "Agent Killswitch (Tighten-Only MCP Server)",
-  "description": "Zero-dependency stdlib Python MCP server for OS process-tree AI coding agent killswitch status checks and tighten-only emergency cutoffs (panic, vendor off, scope off).",
+  "description": "Tighten-only OS process-tree killswitch MCP server for AI coding agents (zero deps, stdlib).",
   "version": "0.3.0",
+  "websiteUrl": "https://github.com/BlackBadHope/agent-killswitch",
   "repository": {
     "url": "https://github.com/BlackBadHope/agent-killswitch",
     "source": "github"
   },
-  "websiteUrl": "https://github.com/BlackBadHope/agent-killswitch",
-  "_meta": {
-    "io.github.BlackBadHope/agent-killswitch": {
-      "policy": "tighten-only",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "integrity-killswitch",
+      "version": "0.3.0",
+      "runtimeHint": "python",
+      "runtimeArguments": [
+        {
+          "type": "positional",
+          "value": "-m"
+        },
+        {
+          "type": "positional",
+          "value": "agent_killswitch.mcp_server"
+        }
+      ],
       "transport": {
         "type": "stdio"
       },
-      "command": "python",
-      "args": [
-        "-m",
-        "agent_killswitch.mcp_server"
-      ],
+      "environmentVariables": [
+        {
+          "name": "AGENT_KILLSWITCH_STATE",
+          "description": "Optional path to state.json (defaults to ~/.agent-killswitch/state.json).",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ],
+  "_meta": {
+    "io.github.BlackBadHope/agent-killswitch": {
+      "policy": "tighten-only",
       "tools": [
         "killswitch_status",
         "killswitch_check",
         "killswitch_panic",
         "killswitch_vendor_off",
         "killswitch_scope_off"
-      ],
-      "environmentVariables": [
-        {
-          "name": "AGENT_KILLSWITCH_STATE",
-          "description": "Optional path to agent-killswitch state.json (defaults to ~/.agent-killswitch/state.json).",
-          "isRequired": false,
-          "isSecret": false
-        }
       ]
     }
   }

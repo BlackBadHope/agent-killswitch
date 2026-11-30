@@ -16,7 +16,6 @@ from .core import (
     save_state,
 )
 from .hooks import install_hooks, uninstall_hooks
-from .mcp_server import MCPServer, serve_stdio
 from .network import (
     default_hardened_state_path,
     freeze_or_thaw_agents,
@@ -54,3 +53,11 @@ __all__ = [
     "uninstall_hooks",
     "web_actor",
 ]
+
+
+def __getattr__(name: str):
+    if name in ("MCPServer", "serve_stdio"):
+        from . import mcp_server
+
+        return getattr(mcp_server, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

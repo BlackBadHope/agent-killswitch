@@ -342,6 +342,7 @@ class MCPServerSubprocessTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=f"stderr: {proc.stderr}")
+        self.assertEqual(proc.stderr, "", msg=f"expected empty stderr, got: {proc.stderr!r}")
         out_lines = [line for line in proc.stdout.splitlines() if line.strip()]
         # 8 sent messages minus 1 notification = 7 JSON-RPC responses on stdout
         self.assertEqual(len(out_lines), 7, msg=f"stdout={proc.stdout!r}, stderr={proc.stderr!r}")
@@ -390,9 +391,13 @@ class MCPServerSubprocessTests(unittest.TestCase):
 
         manifest = json.loads(server_json_path.read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "io.github.BlackBadHope/agent-killswitch")
+        self.assertLessEqual(len(manifest["description"]), 100)
         self.assertEqual(manifest["repository"]["url"], "https://github.com/BlackBadHope/agent-killswitch")
+        self.assertTrue(isinstance(manifest.get("packages"), list) and len(manifest["packages"]) >= 1)
+        pkg = manifest["packages"][0]
+        self.assertEqual(pkg["transport"]["type"], "stdio")
+        self.assertEqual(pkg["identifier"], "integrity-killswitch")
         meta = manifest["_meta"]["io.github.BlackBadHope/agent-killswitch"]
-        self.assertEqual(meta["transport"]["type"], "stdio")
         self.assertEqual(meta["policy"], "tighten-only")
 
         smithery_text = smithery_path.read_text(encoding="utf-8")
