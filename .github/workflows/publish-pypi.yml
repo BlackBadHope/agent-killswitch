@@ -13,6 +13,7 @@ jobs:
   build-and-publish:
     name: Build and publish to PyPI (OIDC)
     runs-on: ubuntu-latest
+    environment: pypi
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,7 +35,7 @@ jobs:
         run: |
           rm -rf dist/
           python -m build
-          twine check dist/*
+          twine check dist/*.whl dist/*.tar.gz
 
       - name: Publish to PyPI via Trusted Publishing (OIDC)
         uses: pypa/gh-action-pypi-publish@release/v1
