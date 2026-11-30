@@ -1,6 +1,7 @@
 # integrity-killswitch (`agent-killswitch` CLI)
 
 [![CI](https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml/badge.svg)](https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/integrity-killswitch.svg)](https://pypi.org/project/integrity-killswitch/)
 
 **An OS process-tree emergency killswitch, Cloud PANIC sync gate, and OS firewall/ACL/freeze cutoff for autonomous AI coding agents** (Claude Code, Codex CLI, Cursor, Gemini CLI, Antigravity, Aider, Copilot, Windsurf, Grok).
 
@@ -15,11 +16,25 @@
 
 ---
 
-## 60-Second Install (PEP 668 & Windows `pwsh 7` Safe)
+## 10-Second Install (PyPI — PEP 668 & Windows `pwsh 7` Safe)
 
-Modern Debian/Ubuntu 24.04+ enforces PEP 668 (`externally-managed-environment`). Never pass `--break-system-packages`. Use zero-install or an isolated `.venv`:
+Modern Debian/Ubuntu 24.04+ enforces PEP 668 (`externally-managed-environment`). Never pass `--break-system-packages`. Install directly from PyPI using `pipx`, `uvx`, or an isolated `.venv`:
 
-### Option A: Zero-Install Direct Run (Linux / macOS / Windows)
+### Option A: Live PyPI 1-Liner (`pipx` / `uvx` — Linux / macOS / Windows)
+
+```bash
+# Instant isolated install (recommended)
+pipx install integrity-killswitch
+agent-killswitch install-hooks --all
+agent-killswitch status
+
+# Or zero-install ephemeral run via uvx
+uvx --from integrity-killswitch agent-killswitch status
+```
+
+> **Always install `integrity-killswitch` — NEVER `agent-killswitch` on PyPI** (that package name belongs to an unrelated author).
+
+### Option B: Zero-Install From Source (Linux / macOS / Windows)
 
 ```bash
 git clone https://github.com/BlackBadHope/agent-killswitch
@@ -27,29 +42,15 @@ cd agent-killswitch
 python3 killswitch.py status
 ```
 
-### Option B: Isolated `.venv` Install (Linux / macOS — PEP 668 Safe)
-
-```bash
-git clone https://github.com/BlackBadHope/agent-killswitch
-cd agent-killswitch
-python3 -m venv .venv
-.venv/bin/python -m pip install --no-deps .
-.venv/bin/agent-killswitch status
-```
-
-### Option C: Windows PowerShell 7 (`pwsh 7`)
+### Option C: Isolated `.venv` Install (Linux / macOS / Windows `pwsh 7`)
 
 > **Use PowerShell 7 (`pwsh 7`), not legacy Windows PowerShell 5.1**, when installing hooks or running elevated firewall/ACL commands to avoid UTF-8 BOM and argument-quoting drift.
 
 ```powershell
-git clone https://github.com/BlackBadHope/agent-killswitch
-cd agent-killswitch
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --no-deps .
+.\.venv\Scripts\python.exe -m pip install integrity-killswitch
 .\.venv\Scripts\agent-killswitch.exe status
 ```
-
-*(When installing from PyPI once published, install **`integrity-killswitch`** — never `agent-killswitch`.)*
 
 ---
 
