@@ -306,7 +306,7 @@ def build_architecture(mode: str) -> str:
   <g transform="translate(348, 58)">
     <rect width="416" height="162" rx="12" fill="{t["card_bg"]}" stroke="#EF4444" stroke-width="1.5"/>
     <text x="18" y="30" font-family="{SANS}" font-size="15" font-weight="700" fill="{t["text_strong"]}">OS Process-Ancestry Inspector</text>
-    <text x="18" y="50" font-family="{MONO}" font-size="11.5" fill="{t["text_secondary"]}">Walks live kernel process tree to PID 1 (zero self-report trust)</text>
+    <text x="18" y="50" font-family="{MONO}" font-size="10.8" fill="{t["text_secondary"]}">Walks kernel tree to PID 1 (zero self-report trust)</text>
 
     <rect x="18" y="64" width="380" height="26" rx="6" fill="{t["pill_bg"]}" stroke="{t["pill_stroke"]}" stroke-width="1"/>
     <text x="28" y="81" font-family="{MONO}" font-size="10.8" fill="{t["text_primary"]}"><tspan font-weight="700" fill="#58A6FF">Win32:</tspan> CreateToolhelp32Snapshot + MSYS ps + TCP table</text>
@@ -328,7 +328,7 @@ def build_architecture(mode: str) -> str:
     <rect x="16" y="14" width="150" height="22" rx="6" fill="{t["mint_bg"]}" stroke="{t["mint_stroke"]}" stroke-width="1"/>
     <text x="26" y="29" font-family="{MONO}" font-size="11" font-weight="700" fill="{t["mint_text"]}">TIGHTEN · ANY CALLER</text>
     <text x="178" y="29" font-family="{MONO}" font-size="11.5" font-weight="700" fill="#2DD4A8">EXIT 0 (LATCHED)</text>
-    <text x="16" y="56" font-family="{SANS}" font-size="13" fill="{t["text_secondary"]}">Agents, hooks, MCP, or owner can immediately trip panic / off / freeze.</text>
+    <text x="16" y="56" font-family="{SANS}" font-size="12" fill="{t["text_secondary"]}">Agents, hooks, MCP, or owner can trip panic / off / freeze.</text>
   </g>
 
   <!-- Bottom Right Decision: Restore Owner-Only -->
@@ -337,7 +337,7 @@ def build_architecture(mode: str) -> str:
     <rect x="16" y="14" width="166" height="22" rx="6" fill="{t["accent_bg"]}" stroke="{t["accent_stroke"]}" stroke-width="1"/>
     <text x="26" y="29" font-family="{MONO}" font-size="11" font-weight="700" fill="{t["accent_text"]}">RESTORE · OWNER ONLY</text>
     <text x="194" y="29" font-family="{MONO}" font-size="11.5" font-weight="700" fill="#EF4444">LLM / ORPHAN -&gt; EXIT 3</text>
-    <text x="16" y="56" font-family="{SANS}" font-size="13" fill="{t["text_secondary"]}">Detached shells, subagents, and MCP cannot resume, thaw, or uninstall.</text>
+    <text x="16" y="56" font-family="{SANS}" font-size="12" fill="{t["text_secondary"]}">Detached shells, subagents &amp; MCP cannot resume or thaw.</text>
   </g>
 
   <!-- Divider + Layer 2 Header -->
