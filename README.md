@@ -1,9 +1,9 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-    <img src="docs/assets/banner-light.svg" alt="agent-killswitch — Integrity Harness Emergency Killswitch" width="100%">
-  </picture>
+  <img src="docs/assets/hero.jpg" alt="agent-killswitch" width="100%">
 </p>
+
+<h1 align="center">agent-killswitch</h1>
+<p align="center"><b>OS process-tree emergency killswitch, 5-IDE hooks &amp; kernel firewall cutoff — any agent can trip PANIC, only the owner can restore.</b></p>
 
 <p align="center">
   <a href="https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml"><img src="https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
