@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="215" height="22" viewBox="0 0 215 22" role="img" aria-label="platforms: Win · Linux · macOS">
+  <title>platforms: Win · Linux · macOS</title>
+  <desc>platforms badge showing Win · Linux · macOS</desc>
+  <clipPath id="r">
+    <rect width="215" height="22" rx="5" fill="#FFFFFF"/>
+  </clipPath>
+  <g clip-path="url(#r)">
+    <rect width="76" height="22" fill="#1E293B"/>
+    <rect x="76" width="139" height="22" fill="#B91C1C"/>
+  </g>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">
+    <text x="38.0" y="15" fill="#E2E8F0">platforms</text>
+    <text x="145.5" y="15" fill="#FFFFFF">Win · Linux · macOS</text>
+  </g>
+</svg>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="178" height="22" viewBox="0 0 178 22" role="img" aria-label="runtime deps: 0 (stdlib)">
+  <title>runtime deps: 0 (stdlib)</title>
+  <desc>runtime deps badge showing 0 (stdlib)</desc>
+  <clipPath id="r">
+    <rect width="178" height="22" rx="5" fill="#FFFFFF"/>
+  </clipPath>
+  <g clip-path="url(#r)">
+    <rect width="95" height="22" fill="#1E293B"/>
+    <rect x="95" width="83" height="22" fill="#B45309"/>
+  </g>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">
+    <text x="47.5" y="15" fill="#E2E8F0">runtime deps</text>
+    <text x="136.5" y="15" fill="#FFFFFF">0 (stdlib)</text>
+  </g>
+</svg>

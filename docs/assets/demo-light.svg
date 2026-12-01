@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 380" width="1280" height="380" role="img" aria-labelledby="title desc">
+  <title id="title">agent-killswitch Live Terminal Demo — Zero-Arg Status, Panic Gate, and Owner-Only Resume Refusal</title>
+  <desc id="desc">Verified CLI output from agent-killswitch showing zero-arg process-tree caller classification as ANTIGRAVITY, Master Panic activation, deploy check refusal with exit 3, and owner-only resume refusal with exit 3.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#F6F9FC"/>
+      <stop offset="100%" stop-color="#FEF2F2"/>
+    </linearGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.05" fill="#CBD5E1" opacity="0.55"/>
+    </pattern>
+  </defs>
+
+  <rect x="1" y="1" width="1278" height="378" rx="18" fill="url(#bg)" stroke="#D0D7DE" stroke-width="1.2"/>
+  <rect x="2" y="2" width="1276" height="376" rx="17" fill="url(#dots)"/>
+
+  <!-- Terminal Window Frame -->
+  <rect x="28" y="24" width="1224" height="332" rx="14" fill="#0F172A" stroke="#334155" stroke-width="1.3"/>
+  <path d="M 28 38 Q 28 24 42 24 L 1238 24 Q 1252 24 1252 38 L 1252 62 L 28 62 Z" fill="#1E293B"/>
+  <line x1="28" y1="62" x2="1252" y2="62" stroke="#263042" stroke-width="1"/>
+
+  <!-- Traffic lights -->
+  <circle cx="52" cy="43" r="5.5" fill="#EF4444"/>
+  <circle cx="72" cy="43" r="5.5" fill="#F0B429"/>
+  <circle cx="92" cy="43" r="5.5" fill="#2DD4A8"/>
+  <text x="118" y="47" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#94A3B8">pwsh 7 — agent-killswitch live verification (Win32 · Python 3.12)</text>
+
+  <rect x="1088" y="32" width="144" height="22" rx="6" fill="#0B241E" stroke="#115E59" stroke-width="1"/>
+  <text x="1160" y="47" text-anchor="middle" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#5EEAD4">LIVE CAPTURED CLI</text>
+
+  <!-- Terminal Lines (Exact verified output) -->
+  <g font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+    <!-- Command 1: Zero-arg status -->
+    <text x="50" y="90" fill="#64748B">$ <tspan fill="#F8FAFC" font-weight="700">agent-killswitch</tspan><tspan fill="#64748B">   # zero-arg status + live OS process-tree inspection</tspan></text>
+    <text x="50" y="112" fill="#94A3B8">  Status:  <tspan fill="#2DD4A8" font-weight="700">[NORMAL: PER-VENDOR POLICY]</tspan>   <tspan fill="#64748B">State: ~/.agent-killswitch/state.json</tspan></text>
+    <text x="50" y="133" fill="#94A3B8">  Caller detected as: <tspan fill="#F0B429" font-weight="700">[ANTIGRAVITY]</tspan></text>
+    <text x="50" y="154" fill="#94A3B8">  Process chain: <tspan fill="#58A6FF">python.exe &lt;- powershell.exe &lt;- language_server.exe &lt;- antigravity.exe &lt;- explorer.exe</tspan></text>
+    <text x="50" y="175" fill="#94A3B8">  Vendors (11): <tspan fill="#E2E8F0">claude · codex · cursor · antigravity · copilot · aider · cline · windsurf · grok · gemini · service</tspan></text>
+    <text x="50" y="196" fill="#94A3B8">  Scopes  (5):  <tspan fill="#2DD4A8">secrets · ssh · deploy · git_push · db_write</tspan> <tspan fill="#64748B">[ALL ACTIVE]</tspan></text>
+
+    <line x1="50" y1="212" x2="1228" y2="212" stroke="#1E293B" stroke-width="1" stroke-dasharray="4 4"/>
+
+    <!-- Command 2: Master Panic -->
+    <text x="50" y="236" fill="#64748B">$ <tspan fill="#F8FAFC" font-weight="700">agent-killswitch panic --reason "unexpected prod diff"</tspan></text>
+    <text x="50" y="257" fill="#EF4444" font-weight="700">  MASTER KILLSWITCH ACTIVATED: ALL AI AGENT ACCESS IS CUT OFF  <tspan fill="#94A3B8" font-weight="400">(Reason: unexpected prod diff)</tspan></text>
+
+    <!-- Command 3: Action Gate Refusal -->
+    <text x="50" y="284" fill="#64748B">$ <tspan fill="#F8FAFC" font-weight="700">agent-killswitch check --action deploy --target prod-api</tspan></text>
+    <text x="50" y="305" fill="#FCA5A5">  REFUSED BY KILLSWITCH: MASTER PANIC ACTIVE: all AI agent access is blocked (unexpected prod diff)</text>
+    <rect x="1156" y="290" width="72" height="20" rx="5" fill="#2B1115" stroke="#7F1D1D" stroke-width="1"/>
+    <text x="1192" y="304" text-anchor="middle" font-size="11" font-weight="700" fill="#FCA5A5">exit 3</text>
+
+    <!-- Command 4: Owner-Only Resume Blocked -->
+    <text x="50" y="331" fill="#64748B">$ <tspan fill="#F8FAFC" font-weight="700">agent-killswitch resume</tspan><tspan fill="#64748B">   # agent attempts self-restore -&gt; blocked by OS ancestry</tspan></text>
+    <text x="50" y="349" fill="#F0B429">  REFUSED: 'resume' restores access and is owner-only (caller detected as antigravity).</text>
+    <rect x="1156" y="334" width="72" height="20" rx="5" fill="#2B1115" stroke="#7F1D1D" stroke-width="1"/>
+    <text x="1192" y="348" text-anchor="middle" font-size="11" font-weight="700" fill="#FCA5A5">exit 3</text>
+  </g>
+</svg>

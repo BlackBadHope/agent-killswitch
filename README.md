@@ -1,25 +1,55 @@
-# integrity-killswitch (`agent-killswitch` CLI)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <img src="docs/assets/banner-light.svg" alt="agent-killswitch — Integrity Harness Emergency Killswitch" width="100%">
+  </picture>
+</p>
 
-[![CI](https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml/badge.svg)](https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/integrity-killswitch.svg)](https://pypi.org/project/integrity-killswitch/)
-[![Glama MCP Server](https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch/badge)](https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch)
+<p align="center">
+  <a href="https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml"><img src="https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://pypi.org/project/integrity-killswitch/"><img src="https://img.shields.io/pypi/v/integrity-killswitch.svg" alt="PyPI version"></a>
+  <a href="https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch"><img src="https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch/badge" alt="Glama MCP Server"></a>
+  <br>
+  <a href="LICENSE"><img src="docs/assets/badge-license.svg" alt="License: MIT"></a>
+  <img src="docs/assets/badge-python.svg" alt="Python 3.10+">
+  <img src="docs/assets/badge-deps.svg" alt="Runtime deps: 0 (stdlib)">
+  <img src="docs/assets/badge-tests.svg" alt="Tests: 66 passed">
+  <img src="docs/assets/badge-platforms.svg" alt="Platforms: Win, Linux, macOS">
+</p>
 
-**An OS process-tree emergency killswitch, Cloud PANIC sync gate, and OS firewall/ACL/freeze cutoff for autonomous AI coding agents** (Claude Code, Codex CLI, Cursor, Gemini CLI, Antigravity, Aider, Copilot, Windsurf, Grok).
+<p align="center">
+  <a href="#30-second-quick-start">Quick Start</a> ·
+  <a href="#live-demo">Live Demo</a> ·
+  <a href="#architecture--honest-threat-model">Architecture</a> ·
+  <a href="#core-commands">Commands</a> ·
+  <a href="#1-command-hook-auto-installer-install-hooks--uninstall-hooks">5-IDE Hooks</a> ·
+  <a href="#mcp-server-stdio">MCP Server</a> ·
+  <a href="#cloud-control-plane-panic-sync-cloud-sync">Cloud PANIC</a> ·
+  <a href="#absolute-killswitch-os-network-cutoff--acl--freeze">OS Cutoff</a> ·
+  <a href="#integrity-harness-ecosystem">Ecosystem</a>
+</p>
 
+---
+
+Autonomous coding agents fail at machine speed — prompt-injected deploys, runaway retry loops, and subshells that try to undo their own safety locks. **`agent-killswitch`** enforces a mechanical, zero-dependency cutoff across **Claude Code, Codex CLI, Cursor, Gemini CLI, Antigravity, Aider, Copilot, Windsurf, and Grok**: any process can trip Master Panic, but restoring access walks the live OS process tree and refuses (`exit 3`) whenever an LLM ancestor or orphaned shell is detected.
+
+> [!WARNING]
 > **PyPI Package Name Warning:** The official PyPI distribution name for this project is **`integrity-killswitch`** (CLI binary: `agent-killswitch`, Python import: `agent_killswitch`). **Do NOT install the unrelated third-party `agent-killswitch` package on PyPI** — that namespace belongs to an unrelated author.
 
-- **Zero runtime dependencies** — pure Python 3.10+ standard library.
+### Why Teams Run It
+
+- **Zero runtime dependencies** — pure Python 3.10+ standard library; no background daemon, no kernel driver.
 - **Tighten-only for agents, owner-only restore:** any agent or script can hit `panic`, `net-cut`, `freeze`, or disable a vendor/scope, but `resume`, `on`, `scope-on`, `net-restore`, `thaw`, and `uninstall-hooks` walk the OS process tree and **refuse (exit `3`)** whenever an LLM ancestor or orphaned shell is detected. `--vendor` can never override an OS-detected LLM vendor.
-- **1-Command Hook Auto-Installer (Fail-Closed Exit `2` + Vendor JSON):** `agent-killswitch install-hooks --all` safely patches Claude Code, Codex CLI, Cursor, Gemini CLI, and Antigravity using each client's exact native schema, UTF-8 BOM-safe JSON parsing, dynamic executable resolution (`agent-killswitch` or `"<python>" -m agent_killswitch`), explicit hardened `--state` embedding, and `--hook-format <vendor>` (`exit 2` + vendor-specific blocking JSON on stdout).
+- **1-Command 5-IDE Hook Auto-Installer:** `agent-killswitch install-hooks --all` safely patches Claude Code, Codex CLI, Cursor, Gemini CLI, and Antigravity using each client's native schema, UTF-8 BOM-safe JSON parsing, dynamic executable resolution, explicit hardened `--state` embedding, and `--hook-format <vendor>` (`exit 2` + vendor-specific blocking JSON on stdout).
 - **Cloud Control Plane PANIC Sync (`cloud-sync`):** polls `GET <cloud_url>/api/v1/killswitch/state` (stdlib `urllib.request`, 3s timeout, TTL-cached every 15s during `check`) and immediately latches local `state.json` Master Panic when the Cloud Dashboard's Big Red PANIC button is pressed.
 - **Absolute OS Killswitch:** `agent-killswitch panic --network --freeze` combines `state.json` Master Panic, kernel-level outbound **TCP + UDP 80/443 (HTTP/HTTPS/QUIC)** LLM API firewall cutoff (`nftables`/`iptables`/`netsh`+PowerShell/`pf`) with anti-lockout rules, and POSIX `SIGSTOP` process-tree freeze — plus `agent-killswitch harden` defaulting to system-owned paths (`/etc/agent-killswitch/state.json` / `C:\ProgramData\agent-killswitch\state.json`) with locale-independent Windows SIDs.
 - **Fail-closed:** corrupt or unreadable state defaults to Master Panic active.
 
 ---
 
-## 10-Second Install (PyPI — PEP 668 & Windows `pwsh 7` Safe)
+## 30-Second Quick Start
 
-Modern Debian/Ubuntu 24.04+ enforces PEP 668 (`externally-managed-environment`). Never pass `--break-system-packages`. Install directly from PyPI using `pipx`, `uvx`, or an isolated `.venv`:
+Modern Debian/Ubuntu 24.04+ enforces PEP 668 (`externally-managed-environment`). Never pass `--break-system-packages`. Install directly from PyPI using `pipx`, `uvx`, or an isolated `.venv` — then run `agent-killswitch` with **zero arguments** to inspect live state and see how your current shell is classified.
 
 ### Option A: Live PyPI 1-Liner (`pipx` / `uvx` — Linux / macOS / Windows)
 
@@ -27,35 +57,56 @@ Modern Debian/Ubuntu 24.04+ enforces PEP 668 (`externally-managed-environment`).
 # Instant isolated install (recommended)
 pipx install integrity-killswitch
 agent-killswitch install-hooks --all
-agent-killswitch status
+agent-killswitch
 
 # Or zero-install ephemeral run via uvx
-uvx --from integrity-killswitch agent-killswitch status
+uvx --from integrity-killswitch agent-killswitch
 ```
 
-> **Always install `integrity-killswitch` — NEVER `agent-killswitch` on PyPI** (that package name belongs to an unrelated author).
+> [!IMPORTANT]
+> Always install **`integrity-killswitch`** — NEVER `agent-killswitch` on PyPI.
 
-### Option B: Zero-Install From Source (Linux / macOS / Windows)
-
-```bash
-git clone https://github.com/BlackBadHope/agent-killswitch
-cd agent-killswitch
-python killswitch.py status
-```
-
-### Option C: Isolated `.venv` Install (Linux / macOS / Windows `pwsh 7`)
+### Option B: Isolated `.venv` Install (Windows `pwsh 7` / Linux / macOS)
 
 > **Use PowerShell 7 (`pwsh 7`), not legacy Windows PowerShell 5.1**, when installing hooks or running elevated firewall/ACL commands to avoid UTF-8 BOM and argument-quoting drift.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install integrity-killswitch
-.\.venv\Scripts\agent-killswitch.exe status
+.\.venv\Scripts\agent-killswitch.exe
+```
+
+### Option C: Zero-Install From Source (Linux / macOS / Windows)
+
+```bash
+git clone https://github.com/BlackBadHope/agent-killswitch
+cd agent-killswitch
+python killswitch.py
 ```
 
 ---
 
-## Honest Threat Model: User-Level vs Elevated-Privilege Enforcement
+## Live Demo
+
+Actual captured output from `python -m agent_killswitch` running inside an AI agent shell on Windows (Python 3.12) — showing zero-arg process-chain detection, Master Panic activation, action gating (`exit 3`), and owner-only `resume` refusal (`exit 3`):
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.svg">
+    <img src="docs/assets/demo-light.svg" alt="agent-killswitch live terminal demo showing zero-arg status, panic, deploy check refusal, and owner-only resume blocked with exit 3" width="100%">
+  </picture>
+</p>
+
+---
+
+## Architecture & Honest Threat Model
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+    <img src="docs/assets/architecture-light.svg" alt="agent-killswitch architecture diagram: OS process-ancestry caller verification and 5-stage escalation ladder (LOCK, FREEZE, NET-CUT, HARDEN, CLOUD PANIC)" width="100%">
+  </picture>
+</p>
 
 Security tools lose trust when they claim magic. Here is what each layer enforces — and where its boundary is:
 
@@ -79,8 +130,8 @@ Security tools lose trust when they claim magic. Here is what each layer enforce
 ## Core Commands
 
 ```bash
-# Inspect state and see how your current shell is classified (zero-write)
-agent-killswitch status
+# Zero-arg status: inspect state and see how your current shell is classified (zero-write)
+agent-killswitch
 agent-killswitch status --json
 
 # MASTER RED BUTTON: immediately block all AI agents
@@ -114,6 +165,41 @@ agent-killswitch serve --port 8787
 | `claude` / `codex` / `gemini` | `2` (`EXIT_HOOK_BLOCK`) | `{"decision":"block","reason":"..."}` |
 | `antigravity` | `2` (`EXIT_HOOK_BLOCK`) | `{"decision":"deny","reason":"..."}` |
 | `cursor` | `2` (`EXIT_HOOK_BLOCK`) | `{"continue":false,"permission":"deny","userMessage":"..."}` |
+
+---
+
+## 1-Command Hook Auto-Installer (`install-hooks` / `uninstall-hooks`)
+
+Wire all 5 supported AI coding agents in one command without hand-editing JSON:
+
+```bash
+# Preview changes safely (zero writes, zero backups created)
+agent-killswitch install-hooks --all --dry-run
+
+# Install fail-closed exit-2 hooks across Claude Code, Codex CLI, Cursor, Gemini CLI, and Antigravity
+agent-killswitch install-hooks --all
+
+# Or target specific clients with an explicit hardened state path (blocks AGENT_KILLSWITCH_STATE bypass)
+agent-killswitch install-hooks --claude --cursor --gemini --state /etc/agent-killswitch/state.json
+
+# Cleanly remove ONLY agent-killswitch entries (owner-only, preserves all other hooks)
+agent-killswitch uninstall-hooks --all
+```
+
+| Target Flag | Client | Config Path | Native Schema Managed |
+| :--- | :--- | :--- | :--- |
+| `--claude` | Claude Code | `~/.claude/settings.json` | `hooks.PreToolUse` (`matcher: ".*"`, `--hook-format claude`) |
+| `--codex` | Codex CLI | `~/.codex/hooks.json` | `hooks.PreToolUse` (`matcher: ".*"`, `--hook-format codex`) |
+| `--cursor` | Cursor | `~/.cursor/hooks.json` | `hooks.preToolUse`, `hooks.beforeShellExecution`, `hooks.beforeMCPExecution` (`failClosed: true`, `--hook-format cursor`) |
+| `--gemini` | Gemini CLI | `~/.gemini/settings.json` | `hooks.BeforeTool` (`matcher: ".*"`, `--hook-format gemini`) |
+| `--antigravity` | Antigravity | `~/.gemini/config/hooks.json` | Top-level `"agent-killswitch": {"PreToolUse": [...]}` (`matcher: ".*"`, `--hook-format antigravity`) |
+
+Safety guarantees:
+- Reads JSON with `utf-8-sig` (handles Windows UTF-8 BOM files without crashing).
+- Resolves the executable dynamically: emits `agent-killswitch` only when on `PATH`, otherwise `"<sys.executable>" -m agent_killswitch`.
+- Automatically embeds `--state "<hardened_path>"` when `--state` is passed or when the OS hardened state file exists (`/etc/agent-killswitch/state.json` or `C:\ProgramData\agent-killswitch\state.json`).
+- Creates a timestamped `.bak` copy next to any existing file before patching, preserves unrelated hooks/settings, and stays idempotent on re-run.
+- `uninstall-hooks` is **owner-only** (`exit 3` if invoked by an LLM agent).
 
 ---
 
@@ -154,7 +240,7 @@ Add to `~/.claude.json` (or `.mcp.json`), `~/.cursor/mcp.json`, or `~/.gemini/an
 
 ## Cloud Control Plane PANIC Sync (`cloud-sync`)
 
-Connect local `agent-killswitch` to the Integrity Cloud Control Plane ([https://integrityharness.dev](https://integrityharness.dev)) so pressing the Dashboard's **Big Red PANIC** button halts local agents automatically:
+Connect local `agent-killswitch` to the Integrity Cloud Control Plane ([integrityharness.dev](https://integrityharness.dev)) so pressing the Dashboard's **Big Red PANIC** button halts local agents automatically:
 
 ```bash
 # One-shot sync (fetches GET <cloud_url>/api/v1/killswitch/state, 3s timeout)
@@ -176,41 +262,6 @@ agent-killswitch check --hook-format claude --cloud-fail-closed
 
 - When remote `master_panic == true`, `cloud-sync` (and `check`) **immediately latches local `state.json`** (`master_panic: true`) and caches `disabled_vendors` and `disabled_scopes` locally.
 - When offline, `check` fails safe by enforcing local `state.json` + the last cached remote state (or refuses immediately with `--cloud-fail-closed`).
-
----
-
-## 1-Command Hook Auto-Installer (`install-hooks` / `uninstall-hooks`)
-
-Wire all 5 supported AI coding agents in one command without hand-editing JSON:
-
-```bash
-# Preview changes safely (zero writes, zero backups created)
-agent-killswitch install-hooks --all --dry-run
-
-# Install fail-closed exit-2 hooks across Claude Code, Codex CLI, Cursor, Gemini CLI, and Antigravity
-agent-killswitch install-hooks --all
-
-# Or target specific clients with an explicit hardened state path (blocks AGENT_KILLSWITCH_STATE bypass)
-agent-killswitch install-hooks --claude --cursor --gemini --state /etc/agent-killswitch/state.json
-
-# Cleanly remove ONLY agent-killswitch entries (owner-only, preserves all other hooks)
-agent-killswitch uninstall-hooks --all
-```
-
-| Target Flag | Client | Config Path | Native Schema Managed |
-| :--- | :--- | :--- | :--- |
-| `--claude` | Claude Code | `~/.claude/settings.json` | `hooks.PreToolUse` (`matcher: ".*"`, `--hook-format claude`) |
-| `--codex` | Codex CLI | `~/.codex/hooks.json` | `hooks.PreToolUse` (`matcher: ".*"`, `--hook-format codex`) |
-| `--cursor` | Cursor | `~/.cursor/hooks.json` | `hooks.preToolUse`, `hooks.beforeShellExecution`, `hooks.beforeMCPExecution` (`failClosed: true`, `--hook-format cursor`) |
-| `--gemini` | Gemini CLI | `~/.gemini/settings.json` | `hooks.BeforeTool` (`matcher: ".*"`, `--hook-format gemini`) |
-| `--antigravity` | Antigravity | `~/.gemini/config/hooks.json` | Top-level `"agent-killswitch": {"PreToolUse": [...]}` (`matcher: ".*"`, `--hook-format antigravity`) |
-
-Safety guarantees:
-- Reads JSON with `utf-8-sig` (handles Windows UTF-8 BOM files without crashing).
-- Resolves the executable dynamically: emits `agent-killswitch` only when on `PATH`, otherwise `"<sys.executable>" -m agent_killswitch`.
-- Automatically embeds `--state "<hardened_path>"` when `--state` is passed or when the OS hardened state file exists (`/etc/agent-killswitch/state.json` or `C:\ProgramData\agent-killswitch\state.json`).
-- Creates a timestamped `.bak` copy next to any existing file before patching, preserves unrelated hooks/settings, and stays idempotent on re-run.
-- `uninstall-hooks` is **owner-only** (`exit 3` if invoked by an LLM agent).
 
 ---
 
@@ -310,17 +361,30 @@ Remove-Item -Recurse -Force "$HOME\.agent-killswitch" -ErrorAction SilentlyConti
 ## Development & Tests
 
 ```bash
-ruff check agent_killswitch killswitch.py tests agensi-skill/scripts
+ruff check agent_killswitch killswitch.py tests agensi-skill/scripts docs/assets/build_assets.py
 python -m pytest -q
 ```
 
-## Full Production Suite & Cloud Control Plane
+Re-generate all Light/Dark SVG assets deterministically (zero external dependencies):
 
-`integrity-killswitch` is the free open-source foundation of the **Integrity Harness** ecosystem:
+```bash
+python docs/assets/build_assets.py
+```
 
-- **Cloud Control Plane (Hybrid SaaS):** [integrityharness.dev](https://integrityharness.dev) — tamper-evident SHA-256 Cloud Witness notarization, central multi-host Killswitch PANIC API, and team license management.
-- **1-Click MCP Skills & Paid Packs (Agensi Storefront):** [agensi.io/r/BLACKHOPE](https://www.agensi.io/r/BLACKHOPE)
-- **Free Companion OSS Tool:** [BlackBadHope/agent-token-forensics](https://github.com/BlackBadHope/agent-token-forensics) — read-only JSONL token, prompt-cache, and retry-loop forensics across Claude Code, Codex CLI, Cursor, and Gemini.
+---
+
+## Integrity Harness Ecosystem
+
+`agent-killswitch` is part of the **Integrity Harness** open-source & hybrid-cloud governance suite — built for teams running autonomous AI coding agents against real infrastructure ([integrityharness.dev](https://integrityharness.dev) · [Agensi Storefront](https://www.agensi.io/r/BLACKHOPE)):
+
+| Repository | Role | Stack |
+| :--- | :--- | :--- |
+| **[BlackBadHope/agent-killswitch](https://github.com/BlackBadHope/agent-killswitch)** *(this repo)* | OS process-tree emergency killswitch, 5-IDE hooks, firewall/ACL/freeze cutoff & Cloud PANIC sync | Python 3.10+ stdlib · 0 deps |
+| [BlackBadHope/agent-token-forensics](https://github.com/BlackBadHope/agent-token-forensics) | Read-only JSONL token, prompt-cache cliff, and retry-loop forensics across AI coding CLIs | Python stdlib · 0 deps |
+| [BlackBadHope/evidence-gate](https://github.com/BlackBadHope/evidence-gate) | Cryptographic SHA-256 pre-flight admission & evidence gate for production agent mutations | Python stdlib · 0 deps |
+| [BlackBadHope/integrity-platform](https://github.com/BlackBadHope/integrity-platform) | Multi-plane execution firewall, immutable append-only memory, and witness notarization | Python / Go / Control Plane |
+| [BlackBadHope/neon-studio](https://github.com/BlackBadHope/neon-studio) | Multi-stage CAS patch rail and autonomous QA/review workstation | TypeScript / Node / Python |
+| [BlackBadHope/integrity-landing](https://github.com/BlackBadHope/integrity-landing) | Integrity Cloud Control Plane portal, documentation, and fleet dashboard (`integrityharness.dev`) | Cloudflare Pages / Workers |
 
 ## License
 

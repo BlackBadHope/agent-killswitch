@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="127" height="22" viewBox="0 0 127 22" role="img" aria-label="tests: 66 passed">
+  <title>tests: 66 passed</title>
+  <desc>tests badge showing 66 passed</desc>
+  <clipPath id="r">
+    <rect width="127" height="22" rx="5" fill="#FFFFFF"/>
+  </clipPath>
+  <g clip-path="url(#r)">
+    <rect width="51" height="22" fill="#1E293B"/>
+    <rect x="51" width="76" height="22" fill="#15803D"/>
+  </g>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">
+    <text x="25.5" y="15" fill="#E2E8F0">tests</text>
+    <text x="89.0" y="15" fill="#FFFFFF">66 passed</text>
+  </g>
+</svg>
