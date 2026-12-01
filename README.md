@@ -40,7 +40,7 @@ uvx --from integrity-killswitch agent-killswitch status
 ```bash
 git clone https://github.com/BlackBadHope/agent-killswitch
 cd agent-killswitch
-python3 killswitch.py status
+python killswitch.py status
 ```
 
 ### Option C: Isolated `.venv` Install (Linux / macOS / Windows `pwsh 7`)
@@ -65,7 +65,7 @@ Security tools lose trust when they claim magic. Here is what each layer enforce
 | **2. System-Owned State ACL Hardening** (`harden`) | Root / Administrator (once) | Same-user rogue agent editing, truncating, deleting, or `mv`-swapping state (`root:root 0755/0644` in `/etc/agent-killswitch/state.json` on POSIX; universal SIDs `*S-1-5-32-544` / `*S-1-5-18` / `*S-1-5-32-545` in `C:\ProgramData\agent-killswitch\state.json` on Windows) | Does not stop an agent from ignoring hook wrappers if it executes tools outside hooked paths |
 | **3. Absolute OS Cutoff** (`net-cut`, `freeze`, `panic --network --freeze`) | Root / Administrator for firewall; same user for POSIX `SIGSTOP` | Even if a same-user rogue agent ignores hooks completely, outbound **TCP & UDP 80/443 (including QUIC / HTTP/3)** to LLM API providers is rejected at the OS firewall and POSIX agent process trees (parents + children) are frozen (`SIGSTOP`) | Requires elevation to apply/remove firewall rules. On **Windows**, live `freeze`/`thaw` honestly returns `ok: false, supported: false` (exit `1`) and prints a safe `pssuspend` / `Stop-Process` plan rather than pretending success |
 | **4. Cloud Control Plane Sync** (`cloud-sync`, `check --cloud-url`) | License / agent key | Remote fleet Master Panic, per-vendor off, and per-scope off pushed from the dashboard latch locally on next `cloud-sync` or `check` TTL refresh | Offline hosts fall back to local + last cached remote state unless `--cloud-fail-closed` is passed |
-| **5. Root / Admin Compromised Host** | External control plane | Nothing local can contain an attacker who already owns `root` / `SYSTEM` | Pair with the external **Integrity Cloud Control Plane** ([integrity.subnet.zp.ua](https://integrity.subnet.zp.ua)) for server-side key revocation and SHA-256 Cloud Witness notarization |
+| **5. Root / Admin Compromised Host** | External control plane | Nothing local can contain an attacker who already owns `root` / `SYSTEM` | Pair with the external **Integrity Cloud Control Plane** ([integrityharness.dev](https://integrityharness.dev)) for server-side key revocation and SHA-256 Cloud Witness notarization |
 
 ### Process-Ancestry Caller Detection Details
 
@@ -154,17 +154,17 @@ Add to `~/.claude.json` (or `.mcp.json`), `~/.cursor/mcp.json`, or `~/.gemini/an
 
 ## Cloud Control Plane PANIC Sync (`cloud-sync`)
 
-Connect local `agent-killswitch` to the Integrity Cloud Control Plane ([https://integrity.subnet.zp.ua](https://integrity.subnet.zp.ua)) so pressing the Dashboard's **Big Red PANIC** button halts local agents automatically:
+Connect local `agent-killswitch` to the Integrity Cloud Control Plane ([https://integrityharness.dev](https://integrityharness.dev)) so pressing the Dashboard's **Big Red PANIC** button halts local agents automatically:
 
 ```bash
 # One-shot sync (fetches GET <cloud_url>/api/v1/killswitch/state, 3s timeout)
-export INTEGRITY_CLOUD_URL="https://integrity.subnet.zp.ua"
+export INTEGRITY_CLOUD_URL="https://integrityharness.dev"
 export INTEGRITY_LICENSE_KEY="IHA-your-scoped-agent-key"
 agent-killswitch cloud-sync --json
 
 # Or pass flags directly (license key is never written to logs or cache files)
 agent-killswitch cloud-sync \
-  --cloud-url https://integrity.subnet.zp.ua \
+  --cloud-url https://integrityharness.dev \
   --license-key "$INTEGRITY_LICENSE_KEY"
 
 # Automatic TTL-cached sync inside `check` (refreshes every INTEGRITY_CLOUD_TTL seconds, default 15s)
@@ -241,7 +241,7 @@ Blocks outbound **TCP and UDP `80`/`443` (closing HTTP/HTTPS and QUIC / HTTP/3)*
 - **Linux:** applies an isolated `nftables` table `inet agent_killswitch_net` (`meta l4proto { tcp, udp } th dport { 80, 443 } reject`), with dedicated `iptables`/`ip6tables` chain `AGENT_KILLSWITCH_OUT` TCP+UDP fallback.
 - **Windows (Locale-Independent — works on EN/RU/UK/DE/FR Windows):** adds Windows Firewall outbound TCP + UDP block rules prefixed `AgentKillswitch_Block_` via `netsh advfirewall` (plus optional `--block-binaries PATH`), and inspects/removes them via PowerShell `Get-NetFirewallRule` / `Remove-NetFirewallRule` (zero English text parsing).
 - **macOS:** loads a dedicated `pf` anchor `com.agent-killswitch/cutoff` (`block return out quick proto { tcp, udp } to <ak_block> port { 80, 443 }`) and flushes active states (`pfctl -k`).
-- **Anti-Lockout Guarantee:** loopback (`127.0.0.0/8`, `::1`), SSH (`TCP 22`), DNS (`UDP/TCP 53`), `integrity.subnet.zp.ua`, and any `--allow-host HOST` are **ALWAYS** explicitly allowed and stripped from block sets.
+- **Anti-Lockout Guarantee:** loopback (`127.0.0.0/8`, `::1`), SSH (`TCP 22`), DNS (`UDP/TCP 53`), `integrityharness.dev`, and any `--allow-host HOST` are **ALWAYS** explicitly allowed and stripped from block sets.
 - **`net-restore` is OWNER-ONLY:** fails closed (`exit 3`) if invoked by any LLM agent.
 
 ### Process Freeze & Thaw (`freeze` / `thaw`)
@@ -318,7 +318,7 @@ python -m pytest -q
 
 `integrity-killswitch` is the free open-source foundation of the **Integrity Harness** ecosystem:
 
-- **Cloud Control Plane (Hybrid SaaS):** [integrity.subnet.zp.ua](https://integrity.subnet.zp.ua) — tamper-evident SHA-256 Cloud Witness notarization, central multi-host Killswitch PANIC API, and team license management.
+- **Cloud Control Plane (Hybrid SaaS):** [integrityharness.dev](https://integrityharness.dev) — tamper-evident SHA-256 Cloud Witness notarization, central multi-host Killswitch PANIC API, and team license management.
 - **1-Click MCP Skills & Paid Packs (Agensi Storefront):** [agensi.io/r/BLACKHOPE](https://www.agensi.io/r/BLACKHOPE)
 - **Free Companion OSS Tool:** [BlackBadHope/agent-token-forensics](https://github.com/BlackBadHope/agent-token-forensics) — read-only JSONL token, prompt-cache, and retry-loop forensics across Claude Code, Codex CLI, Cursor, and Gemini.
 

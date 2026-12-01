@@ -567,6 +567,17 @@ class AgensiStandaloneGateTests(BaseTestCase):
         self.assertFalse(payload["master_panic"])
         self.assertFalse(fresh_state.exists(), "status --json must remain strictly zero-write")
 
+    def test_subcommand_state_flag_supported_across_commands(self) -> None:
+        sub_state = self.state.with_name("subcommand_state.json")
+        self.assertEqual(core.main(["status", "--state", str(sub_state), "--json"]), 0)
+        self.assertFalse(sub_state.exists(), "status --state --json must stay zero-write")
+        self.assertEqual(core.main(["panic", "--state", str(sub_state), "--reason", "sub-flag-test"]), 0)
+        self.assertTrue(sub_state.is_file())
+        self.assertEqual(
+            core.main(["check", "--state", str(sub_state), "--hook-format", "claude", "--action", "deploy"]),
+            core.EXIT_HOOK_BLOCK,
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

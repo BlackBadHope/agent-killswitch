@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-DEFAULT_CLOUD_URL = "https://integrity.subnet.zp.ua"
+DEFAULT_CLOUD_URL = "https://integrityharness.dev"
 DEFAULT_CLOUD_TIMEOUT = 3.0
 DEFAULT_CLOUD_TTL = 15.0
 DEFAULT_CLOUD_BACKOFF = 30.0

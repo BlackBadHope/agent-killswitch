@@ -430,7 +430,7 @@ def admin_actor(action: str, owner_only: bool) -> str | None:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    path = state_path(args.state)
+    path = state_path(_effective_state(args))
     state = load_state(path, create_if_missing=False)
     detected = ancestry.detect_vendor()
     master = bool(state.get("master_panic", False))
@@ -490,7 +490,7 @@ def cmd_set_vendor(args: argparse.Namespace, enabled: bool) -> int:
     if actor is None:
         return EXIT_REFUSED
 
-    path = state_path(args.state)
+    path = state_path(_effective_state(args))
     reason = args.reason or f"Turned {'ON' if enabled else 'OFF'} by {actor}"
 
     def _apply_vendor(state: dict[str, Any]) -> None:
@@ -525,7 +525,7 @@ def cmd_set_scope(args: argparse.Namespace, enabled: bool) -> int:
     if actor is None:
         return EXIT_REFUSED
 
-    path = state_path(args.state)
+    path = state_path(_effective_state(args))
 
     def _apply_scope(state: dict[str, Any]) -> None:
         state.setdefault("scopes", {})[scope] = enabled
@@ -996,7 +996,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             vendor=claimed,
             action=args.action or "any",
             target=args.target or "",
-            state_file=state_path(args.state),
+            state_file=state_path(_effective_state(args)),
             cloud_url=cloud_url,
             license_key=license_key,
             cloud_fail_closed=cloud_fail_closed,
@@ -1039,7 +1039,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     from .web import serve_dashboard
 
-    return serve_dashboard(host=args.host, port=args.port, state_override=args.state)
+    return serve_dashboard(host=args.host, port=args.port, state_override=_effective_state(args))
 
 
 def cmd_mcp_serve(args: argparse.Namespace) -> int:
@@ -1054,31 +1054,37 @@ def build_parser() -> argparse.ArgumentParser:
         description="OS process-tree killswitch for autonomous AI coding agents.",
     )
     parser.add_argument("--state", help="Override state JSON path (default: ~/.agent-killswitch/state.json)")
+    state_parent = argparse.ArgumentParser(add_help=False)
+    state_parent.add_argument("--state", dest="sub_state", help="Override state JSON path")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_status = sub.add_parser("status", help="Show current killswitch state and detected caller")
+    p_status = sub.add_parser(
+        "status",
+        parents=[state_parent],
+        help="Show current killswitch state and detected caller",
+    )
     p_status.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     p_status.set_defaults(func=cmd_status)
 
-    p_on = sub.add_parser("on", help="Enable access for a vendor (owner-only)")
+    p_on = sub.add_parser("on", parents=[state_parent], help="Enable access for a vendor (owner-only)")
     p_on.add_argument("vendor", help="Vendor ID (e.g. claude, codex, cursor, antigravity)")
     p_on.add_argument("--reason", help="Audit log reason")
     p_on.set_defaults(func=lambda a: cmd_set_vendor(a, True))
 
-    p_off = sub.add_parser("off", help="Disable access for a vendor immediately")
+    p_off = sub.add_parser("off", parents=[state_parent], help="Disable access for a vendor immediately")
     p_off.add_argument("vendor", help="Vendor ID")
     p_off.add_argument("--reason", help="Audit log reason")
     p_off.set_defaults(func=lambda a: cmd_set_vendor(a, False))
 
-    p_s_on = sub.add_parser("scope-on", help="Enable an action scope (owner-only)")
+    p_s_on = sub.add_parser("scope-on", parents=[state_parent], help="Enable an action scope (owner-only)")
     p_s_on.add_argument("scope", help="Scope name (e.g. secrets, ssh, deploy, git_push)")
     p_s_on.set_defaults(func=lambda a: cmd_set_scope(a, True))
 
-    p_s_off = sub.add_parser("scope-off", help="Disable an action scope for all agents")
+    p_s_off = sub.add_parser("scope-off", parents=[state_parent], help="Disable an action scope for all agents")
     p_s_off.add_argument("scope", help="Scope name")
     p_s_off.set_defaults(func=lambda a: cmd_set_scope(a, False))
 
-    p_panic = sub.add_parser("panic", help="MASTER RED BUTTON: block all AI agents immediately")
+    p_panic = sub.add_parser("panic", parents=[state_parent], help="MASTER RED BUTTON: block all AI agents immediately")
     p_panic.add_argument("--reason", help="Audit log reason")
     p_panic.add_argument("--network", action="store_true", help="Also apply OS-level LLM API network cutoff")
     p_panic.add_argument("--freeze", action="store_true", help="Also freeze running AI agent processes (SIGSTOP)")
@@ -1089,7 +1095,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_panic.add_argument("--dry-run", action="store_true", help="Preview panic/network/freeze actions without mutating")
     p_panic.set_defaults(func=cmd_panic)
 
-    p_resume = sub.add_parser("resume", help="Clear master panic (owner-only)")
+    p_resume = sub.add_parser("resume", parents=[state_parent], help="Clear master panic (owner-only)")
     p_resume.add_argument("--reason", help="Audit log reason")
     p_resume.add_argument("--network", action="store_true", help="Also remove OS-level LLM API network cutoff")
     p_resume.add_argument("--thaw", action="store_true", help="Also resume frozen AI agent processes (SIGCONT)")
@@ -1097,7 +1103,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_resume.add_argument("--dry-run", action="store_true", help="Preview resume/restore/thaw actions without mutating")
     p_resume.set_defaults(func=cmd_resume)
 
-    p_check = sub.add_parser("check", help="Gate check for hooks/scripts (exit 0 allowed, 3 refused; 2 in hook mode)")
+    p_check = sub.add_parser(
+        "check",
+        parents=[state_parent],
+        help="Gate check for hooks/scripts (exit 0 allowed, 3 refused; 2 in hook mode)",
+    )
     p_check.add_argument("--vendor", help="Vendor hint when ancestry is unknown/owner (never overrides detected LLM)")
     p_check.add_argument("--action", default="any", help="Action scope to check (e.g. ssh, deploy)")
     p_check.add_argument("--target", default="", help="Optional target label for audit log")
@@ -1130,7 +1140,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cs.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     p_cs.set_defaults(func=cmd_cloud_sync)
 
-    p_serve = sub.add_parser("serve", help="Run localhost web UI dashboard")
+    p_serve = sub.add_parser("serve", parents=[state_parent], help="Run localhost web UI dashboard")
     p_serve.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     p_serve.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
     p_serve.set_defaults(func=cmd_serve)
