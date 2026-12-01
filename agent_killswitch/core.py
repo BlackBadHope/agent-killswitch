@@ -1109,7 +1109,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Gate check for hooks/scripts (exit 0 allowed, 3 refused; 2 in hook mode)",
     )
     p_check.add_argument("--vendor", help="Vendor hint when ancestry is unknown/owner (never overrides detected LLM)")
-    p_check.add_argument("--action", default="any", help="Action scope to check (e.g. ssh, deploy)")
+    p_check.add_argument(
+        "--action",
+        "--scope",
+        dest="action",
+        default="any",
+        help="Action scope to check (e.g. ssh, deploy)",
+    )
     p_check.add_argument("--target", default="", help="Optional target label for audit log")
     p_check.add_argument("--also-state", action="append", help="Additional state file(s) to enforce")
     p_check.add_argument(
@@ -1219,6 +1225,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if not raw or (len(raw) == 2 and raw[0] == "--state"):
+        raw = [*raw, "status"]
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw)
     return int(args.func(args))

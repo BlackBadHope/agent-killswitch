@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "integrity-killswitch"
-version = "0.3.0"
+version = "0.3.1"
 description = "OS process-tree killswitch, 1-command hook auto-installer, Cloud PANIC sync, and OS network/ACL/freeze cutoff for autonomous AI coding agents."
 readme = "README.md"
 license = {text = "MIT"}
@@ -47,6 +47,7 @@ Issues = "https://github.com/BlackBadHope/agent-killswitch/issues"
 
 [project.scripts]
 agent-killswitch = "agent_killswitch.core:main"
+integrity-killswitch = "agent_killswitch.core:main"
 
 [tool.setuptools.packages.find]
 include = ["agent_killswitch*"]
