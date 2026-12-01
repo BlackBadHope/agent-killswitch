@@ -8,13 +8,17 @@
 <p align="center">
   <a href="https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml"><img src="https://github.com/BlackBadHope/agent-killswitch/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://pypi.org/project/integrity-killswitch/"><img src="https://img.shields.io/pypi/v/integrity-killswitch.svg" alt="PyPI version"></a>
-  <a href="https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch"><img src="https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch/badge" alt="Glama MCP Server"></a>
+  
   <br>
   <a href="LICENSE"><img src="docs/assets/badge-license.svg" alt="License: MIT"></a>
   <img src="docs/assets/badge-python.svg" alt="Python 3.10+">
   <img src="docs/assets/badge-deps.svg" alt="Runtime deps: 0 (stdlib)">
   <img src="docs/assets/badge-tests.svg" alt="Tests: 66 passed">
   <img src="docs/assets/badge-platforms.svg" alt="Platforms: Win, Linux, macOS">
+</p>
+
+<p align="center">
+  <a href="https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch"><img src="https://glama.ai/mcp/servers/@BlackBadHope/agent-killswitch/badge" alt="Glama MCP Server"></a>
 </p>
 
 <p align="center">
