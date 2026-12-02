@@ -53,6 +53,7 @@ integrity-killswitch = "agent_killswitch.core:main"
 include = ["agent_killswitch*"]
 
 [tool.ruff]
+extend-exclude = ["docs/assets"]
 target-version = "py310"
 line-length = 120
 
