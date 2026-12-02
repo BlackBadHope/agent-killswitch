@@ -97,6 +97,7 @@ Actual captured output from `python -m agent_killswitch` running inside an AI ag
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/demo-light.svg">
     <img src="docs/assets/demo-light.svg" alt="agent-killswitch live terminal demo showing zero-arg status, panic, deploy check refusal, and owner-only resume blocked with exit 3" width="100%">
   </picture>
 </p>
@@ -108,6 +109,7 @@ Actual captured output from `python -m agent_killswitch` running inside an AI ag
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg">
     <img src="docs/assets/architecture-light.svg" alt="agent-killswitch architecture diagram: OS process-ancestry caller verification and 5-stage escalation ladder (LOCK, FREEZE, NET-CUT, HARDEN, CLOUD PANIC)" width="100%">
   </picture>
 </p>

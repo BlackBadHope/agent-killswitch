@@ -1,15 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="127" height="22" viewBox="0 0 127 22" role="img" aria-label="tests: 66 passed">
+<svg xmlns="http://www.w3.org/2000/svg" width="137" height="24" viewBox="0 0 137 24" role="img" aria-label="tests: 66 passed">
   <title>tests: 66 passed</title>
-  <desc>tests badge showing 66 passed</desc>
-  <clipPath id="r">
-    <rect width="127" height="22" rx="5" fill="#FFFFFF"/>
-  </clipPath>
-  <g clip-path="url(#r)">
-    <rect width="51" height="22" fill="#1E293B"/>
-    <rect x="51" width="76" height="22" fill="#15803D"/>
+  <clipPath id="r-tests"><rect width="137" height="24" rx="6" fill="#fff"/></clipPath>
+  <g clip-path="url(#r-tests)">
+    <rect width="56" height="24" fill="#161b22"/>
+    <rect x="56" width="81" height="24" fill="#0f1e16"/>
+    <line x1="56" y1="0" x2="56" y2="24" stroke="#30363d" stroke-width="1"/>
   </g>
-  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">
-    <text x="25.5" y="15" fill="#E2E8F0">tests</text>
-    <text x="89.0" y="15" fill="#FFFFFF">66 passed</text>
+  <rect x="0.5" y="0.5" width="136" height="23" rx="5.5" fill="none" stroke="#30363d" stroke-width="1"/>
+  <g font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="600" text-anchor="middle">
+    <text x="28.0" y="16" fill="#9198a1">tests</text>
+    <text x="96.5" y="16" fill="#3fb950">66 passed</text>
   </g>
 </svg>

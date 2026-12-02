@@ -1,134 +1,133 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 440" width="1280" height="440" role="img" aria-labelledby="title desc">
-  <title id="title">agent-killswitch Architecture — OS Process-Ancestry Check &amp; 5-Stage Escalation Ladder</title>
-  <desc id="desc">Architecture diagram showing OS process-ancestry caller classification across Windows, Linux, and macOS enforcing tighten-only vs owner-only restore, followed by the 5-stage escalation ladder: LOCK, FREEZE, NET-CUT, HARDEN, and CLOUD PANIC.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 540" role="img" aria-labelledby="ak-arch-dark-title ak-arch-dark-desc">
+  <title id="ak-arch-dark-title">agent-killswitch Architecture — Process-Ancestry Gate and 5-Stage Escalation Ladder</title>
+  <desc id="ak-arch-dark-desc">Swiss hardware-safety schematic showing Caller Entrypoint, OS Process-Ancestry Inspector, Asymmetric Tighten/Restore Split, and the 5-Stage Escalation Ladder (Lock, Freeze, Net-Cut, Harden, Cloud Panic).</desc>
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#090D13"/>
-      <stop offset="55%" stop-color="#0D1726"/>
-      <stop offset="100%" stop-color="#220B0F"/>
-    </linearGradient>
-    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1.05" fill="#1E293B" opacity="0.65"/>
+    <pattern id="ak-arch-dark-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#21262d" opacity="0.45"/>
     </pattern>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64748B"/>
+    <marker id="ak-arch-dark-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#484f58"/>
     </marker>
-    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#EF4444"/>
-    </marker>
-    <marker id="arrow-mint" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2DD4A8"/>
+    <marker id="ak-arch-dark-arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#f85149"/>
     </marker>
   </defs>
 
-  <rect x="1" y="1" width="1278" height="438" rx="18" fill="url(#bg)" stroke="#263042" stroke-width="1.2"/>
-  <rect x="2" y="2" width="1276" height="436" rx="17" fill="url(#dots)"/>
+  <!-- Outer Monograph Frame (rx=16) -->
+  <rect x="0.5" y="0.5" width="1159" height="539" rx="16" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <rect x="1" y="1" width="1158" height="538" rx="15" fill="url(#ak-arch-dark-dots)"/>
 
-  <!-- Header -->
-  <text x="40" y="38" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700" letter-spacing="1.4" fill="#FCA5A5">LAYER 1 · OS PROCESS-ANCESTRY CALLER VERIFICATION</text>
-  <text x="1240" y="38" text-anchor="end" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#64748B">ANTI-SPOOFING: --vendor CANNOT DOWNGRADE OS-DETECTED LLM</text>
+  <!-- Header (No eyebrow) -->
+  <g transform="translate(28, 26)">
+    <!-- Minimal 1.5px hardware toggle icon -->
+    <rect x="0" y="2" width="36" height="36" rx="8" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.38)" stroke-width="1"/>
+    <path d="M 18 11 L 18 19 M 13.5 14.5 A 6.5 6.5 0 1 0 22.5 14.5" fill="none" stroke="#f85149" stroke-width="1.75" stroke-linecap="round"/>
 
-  <!-- Box 1: Caller Entry -->
-  <g transform="translate(40, 58)">
-    <rect width="260" height="162" rx="12" fill="#10141C" stroke="#323E52" stroke-width="1.2"/>
-    <text x="18" y="30" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Caller Entrypoint</text>
-    <text x="18" y="52" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#8B97A8">CLI · IDE Hook · MCP stdio</text>
-    <rect x="18" y="68" width="224" height="24" rx="6" fill="#141B26" stroke="#283447" stroke-width="1"/>
-    <text x="28" y="84" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#E6EDF5">check --hook-format &lt;ide&gt;</text>
-    <rect x="18" y="100" width="224" height="24" rx="6" fill="#141B26" stroke="#283447" stroke-width="1"/>
-    <text x="28" y="116" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#E6EDF5">panic / off / freeze / net-cut</text>
-    <rect x="18" y="132" width="224" height="22" rx="6" fill="#2B1115" stroke="#7F1D1D" stroke-width="1"/>
-    <text x="28" y="147" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#FCA5A5">resume / on / thaw / net-restore</text>
+    <text x="50" y="20" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="21" font-weight="700" letter-spacing="-0.02em" fill="#f0f6fc">agent-killswitch — Process-Ancestry Gate &amp; Escalation Ladder</text>
+    <text x="50" y="40" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="400" fill="#9198a1">Any caller can tighten or trip PANIC; restoring access walks the live OS process tree and refuses LLM ancestors.</text>
   </g>
+  <rect x="936" y="30" width="196" height="26" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+<text x="1034.0" y="47.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#9198a1">integrity-killswitch v0.3.1</text>
 
-  <line x1="302" y1="139" x2="342" y2="139" stroke="#64748B" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- TOP PLANE: 3 Spacious Cards (y=88..280, h=192, rx=12) -->
 
-  <!-- Box 2: OS Ancestry Inspector -->
-  <g transform="translate(348, 58)">
-    <rect width="416" height="162" rx="12" fill="#10141C" stroke="#EF4444" stroke-width="1.5"/>
-    <text x="18" y="30" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">OS Process-Ancestry Inspector</text>
-    <text x="18" y="50" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8" fill="#8B97A8">Walks kernel tree to PID 1 (zero self-report trust)</text>
-
-    <rect x="18" y="64" width="380" height="26" rx="6" fill="#141B26" stroke="#283447" stroke-width="1"/>
-    <text x="28" y="81" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8" fill="#E6EDF5"><tspan font-weight="700" fill="#58A6FF">Win32:</tspan> CreateToolhelp32Snapshot + MSYS ps + TCP table</text>
-
-    <rect x="18" y="96" width="380" height="26" rx="6" fill="#141B26" stroke="#283447" stroke-width="1"/>
-    <text x="28" y="113" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8" fill="#E6EDF5"><tspan font-weight="700" fill="#2DD4A8">Linux:</tspan> /proc/&lt;pid&gt; stat/exe/cmdline + 2nd-pass check</text>
-
-    <rect x="18" y="128" width="380" height="26" rx="6" fill="#141B26" stroke="#283447" stroke-width="1"/>
-    <text x="28" y="145" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8" fill="#E6EDF5"><tspan font-weight="700" fill="#F0B429">macOS:</tspan> /bin/ps -axo pid,ppid,comm + lsof loopback peer</text>
+  <!-- Card 1: Caller Entrypoint -->
+  <rect x="28" y="88" width="332" height="192" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="48" y="116" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="15" font-weight="600" fill="#f0f6fc">1. Caller Entrypoint</text>
+  <rect x="260" y="99" width="82" height="22" rx="6" fill="#1c2128" stroke="#30363d" stroke-width="1"/>
+<text x="301.0" y="114.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#9198a1">11 vendors</text>
+  <line x1="48" y1="130" x2="340" y2="130" stroke="#30363d" stroke-width="1"/>
+  <g font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" fill="#9198a1">
+    <text x="48" y="155"><tspan font-weight="600" fill="#f0f6fc">5-IDE Hooks:</tspan> Claude, Codex, Cursor,</text>
+    <text x="48" y="175">Gemini CLI, Antigravity (<tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12" fill="#f0f6fc">exit 2</tspan> JSON)</text>
+    <text x="48" y="200"><tspan font-weight="600" fill="#f0f6fc">CLI &amp; MCP:</tspan> <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">check · panic · resume</tspan></text>
+    <text x="48" y="223"><tspan font-weight="600" fill="#f0f6fc">Web UI:</tspan> <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">127.0.0.1</tspan> Same-Origin + PID</text>
   </g>
+  <rect x="48" y="240" width="292" height="26" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+<text x="194.0" y="257.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="500" fill="#6e7681">5 scopes: secrets · ssh · deploy · git · db</text>
 
-  <!-- Split Arrows to Policy Decisions -->
-  <path d="M 766 106 L 816 106" fill="none" stroke="#2DD4A8" stroke-width="2" marker-end="url(#arrow-mint)"/>
-  <path d="M 766 174 L 816 174" fill="none" stroke="#EF4444" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <!-- Arrow 1 -> 2 -->
+  <line x1="360" y1="184" x2="394" y2="184" stroke="#484f58" stroke-width="1.5" marker-end="url(#ak-arch-dark-arrow)"/>
 
-  <!-- Top Right Decision: Tighten-Only -->
-  <g transform="translate(822, 58)">
-    <rect width="418" height="74" rx="12" fill="#10141C" stroke="#115E59" stroke-width="1.3"/>
-    <rect x="16" y="14" width="150" height="22" rx="6" fill="#0B241E" stroke="#115E59" stroke-width="1"/>
-    <text x="26" y="29" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#5EEAD4">TIGHTEN · ANY CALLER</text>
-    <text x="178" y="29" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#2DD4A8">EXIT 0 (LATCHED)</text>
-    <text x="16" y="56" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#8B97A8">Agents, hooks, MCP, or owner can trip panic / off / freeze.</text>
+  <!-- Card 2: OS Process-Ancestry Inspector -->
+  <rect x="400" y="88" width="356" height="192" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="420" y="116" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="15" font-weight="600" fill="#f0f6fc">2. OS Ancestry Inspector</text>
+  <rect x="658" y="99" width="80" height="22" rx="6" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.38)" stroke-width="1"/>
+<text x="698.0" y="114.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#f85149">fail-closed</text>
+  <line x1="420" y1="130" x2="736" y2="130" stroke="#30363d" stroke-width="1"/>
+  <g font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" fill="#9198a1">
+    <text x="420" y="155"><tspan font-weight="600" fill="#f0f6fc">Windows:</tspan> <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">CreateToolhelp32Snapshot</tspan> + TcpTable</text>
+    <text x="420" y="179"><tspan font-weight="600" fill="#f0f6fc">Linux:</tspan> <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">/proc/&lt;pid&gt;</tspan> dual-pass + PID reuse</text>
+    <text x="420" y="203"><tspan font-weight="600" fill="#f0f6fc">macOS:</tspan> <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">/bin/ps</tspan> to PID 1 + <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">lsof</tspan> peer</text>
+    <text x="420" y="226"><tspan font-weight="600" fill="#f0f6fc">Orphans:</tspan> detached shells -&gt; <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12" fill="#f85149">unknown_llm</tspan></text>
   </g>
+  <rect x="420" y="240" width="316" height="26" rx="6" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.38)" stroke-width="1"/>
+<text x="578.0" y="257.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#f85149">--vendor never overrides OS-detected LLM</text>
 
-  <!-- Bottom Right Decision: Restore Owner-Only -->
-  <g transform="translate(822, 146)">
-    <rect width="418" height="74" rx="12" fill="#10141C" stroke="#EF4444" stroke-width="1.4"/>
-    <rect x="16" y="14" width="166" height="22" rx="6" fill="#2B1115" stroke="#7F1D1D" stroke-width="1"/>
-    <text x="26" y="29" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#FCA5A5">RESTORE · OWNER ONLY</text>
-    <text x="194" y="29" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#EF4444">LLM / ORPHAN -&gt; EXIT 3</text>
-    <text x="16" y="56" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#8B97A8">Detached shells, subagents &amp; MCP cannot resume or thaw.</text>
-  </g>
+  <!-- Arrow 2 -> 3 -->
+  <line x1="756" y1="184" x2="790" y2="184" stroke="#f85149" stroke-width="1.5" marker-end="url(#ak-arch-dark-arrow-accent)"/>
 
-  <!-- Divider + Layer 2 Header -->
-  <line x1="40" y1="246" x2="1240" y2="246" stroke="#222A38" stroke-width="1"/>
-  <text x="40" y="276" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700" letter-spacing="1.4" fill="#FDE047">LAYER 2 · 5-STAGE ESCALATION LADDER (COOPERATIVE HOOKS -&gt; KERNEL CUTOFF -&gt; FLEET CLOUD PANIC)</text>
-  <text x="1240" y="276" text-anchor="end" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#64748B">ANTI-LOCKOUT: SSH 22 · DNS 53 · LOOPBACK PRESERVED</text>
+  <!-- Card 3: Asymmetric Authority Split -->
+  <rect x="796" y="88" width="336" height="192" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="816" y="116" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="15" font-weight="600" fill="#f0f6fc">3. Tighten / Restore Split</text>
+  <line x1="816" y1="130" x2="1112" y2="130" stroke="#30363d" stroke-width="1"/>
 
-  <!-- 5 Escalation Cards -->
-  <g transform="translate(40, 296)">
-    <rect width="216" height="110" rx="12" fill="#10141C" stroke="#323E52" stroke-width="1.2"/>
-    <rect x="0" y="0" width="216" height="4" rx="2" fill="#F0B429"/>
-    <rect x="14" y="16" width="128" height="22" rx="6" fill="#261B0A" stroke="#854D0E" stroke-width="1"/>
-    <text x="24" y="31" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#FDE047">1 · LOCK</text>
-    <text x="14" y="62" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F8FAFC">5-IDE Hooks + state.json</text>
-    <text x="14" y="86" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#8B97A8">exit 2 JSON · fail-closed</text>
-  </g>
-  <line x1="258" y1="351" x2="282" y2="351" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrow)"/>
-  <g transform="translate(286, 296)">
-    <rect width="216" height="110" rx="12" fill="#10141C" stroke="#323E52" stroke-width="1.2"/>
-    <rect x="0" y="0" width="216" height="4" rx="2" fill="#F97316"/>
-    <rect x="14" y="16" width="128" height="22" rx="6" fill="#261B0A" stroke="#854D0E" stroke-width="1"/>
-    <text x="24" y="31" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#FDE047">2 · FREEZE</text>
-    <text x="14" y="62" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F8FAFC">POSIX SIGSTOP Tree</text>
-    <text x="14" y="86" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#8B97A8">SIGSTOP tree · Win32 plan</text>
-  </g>
-  <line x1="504" y1="351" x2="528" y2="351" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrow)"/>
-  <g transform="translate(532, 296)">
-    <rect width="216" height="110" rx="12" fill="#10141C" stroke="#323E52" stroke-width="1.2"/>
-    <rect x="0" y="0" width="216" height="4" rx="2" fill="#EF4444"/>
-    <rect x="14" y="16" width="128" height="22" rx="6" fill="#2B1115" stroke="#7F1D1D" stroke-width="1"/>
-    <text x="24" y="31" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#FCA5A5">3 · NET-CUT</text>
-    <text x="14" y="62" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F8FAFC">OS Firewall TCP+UDP</text>
-    <text x="14" y="86" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#8B97A8">TCP+UDP 80/443 · QUIC cut</text>
-  </g>
-  <line x1="750" y1="351" x2="774" y2="351" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrow)"/>
-  <g transform="translate(778, 296)">
-    <rect width="216" height="110" rx="12" fill="#10141C" stroke="#323E52" stroke-width="1.2"/>
-    <rect x="0" y="0" width="216" height="4" rx="2" fill="#DC2626"/>
-    <rect x="14" y="16" width="128" height="22" rx="6" fill="#2B1115" stroke="#7F1D1D" stroke-width="1"/>
-    <text x="24" y="31" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#FCA5A5">4 · HARDEN</text>
-    <text x="14" y="62" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F8FAFC">System-Owned ACL</text>
-    <text x="14" y="86" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#8B97A8">/etc · ProgramData SIDs</text>
-  </g>
-  <line x1="996" y1="351" x2="1020" y2="351" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrow)"/>
-  <g transform="translate(1024, 296)">
-    <rect width="216" height="110" rx="12" fill="#10141C" stroke="#323E52" stroke-width="1.2"/>
-    <rect x="0" y="0" width="216" height="4" rx="2" fill="#58A6FF"/>
-    <rect x="14" y="16" width="128" height="22" rx="6" fill="#0F1E36" stroke="#1E40AF" stroke-width="1"/>
-    <text x="24" y="31" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#93C5FD">5 · CLOUD PANIC</text>
-    <text x="14" y="62" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F8FAFC">Fleet Remote Latch</text>
-    <text x="14" y="86" font-family="ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#8B97A8">integrityharness.dev 15s</text>
-  </g>
+  <!-- Inner box A: Tighten Any -->
+  <rect x="816" y="142" width="296" height="54" rx="6" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.38)" stroke-width="1"/>
+  <text x="828" y="162" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#f85149">Tighten — Any Caller Allowed</text>
+  <text x="828" y="182" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12" fill="#f0f6fc">panic · off · scope-off · freeze · net-cut</text>
+
+  <!-- Inner box B: Restore Owner-Only -->
+  <rect x="816" y="206" width="296" height="60" rx="6" fill="rgba(63,185,80,0.12)" stroke="rgba(63,185,80,0.35)" stroke-width="1"/>
+  <text x="828" y="227" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#3fb950">Restore — Owner Only</text>
+  <rect x="1036" y="211" width="66" height="20" rx="6" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.35)" stroke-width="1"/>
+<text x="1069.0" y="224.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#f85149">LLM: 3</text>
+  <text x="828" y="251" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12" fill="#f0f6fc">resume · on · thaw · net-restore</text>
+
+  <!-- Vertical connector Top -> Bottom Plane -->
+  <line x1="578" y1="280" x2="578" y2="306" stroke="#f85149" stroke-width="1.5" marker-end="url(#ak-arch-dark-arrow-accent)"/>
+
+  <!-- BOTTOM PLANE: 5-Stage Escalation Ladder (y=312..514, h=202, rx=12) -->
+  <rect x="28" y="312" width="1104" height="202" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="48" y="340" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="15" font-weight="600" fill="#f0f6fc">5-Stage Mechanical Escalation Ladder</text>
+  <text x="358" y="340" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" fill="#9198a1">Composable defense from user-space hooks to kernel firewall and fleet sync</text>
+  <rect x="934" y="322" width="178" height="24" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+<text x="1023.0" y="338.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#6e7681">0 runtime deps · stdlib</text>
+
+  <!-- Row 1 of Escalation Ladder: Stages 1, 2, 3 (3 cards, w=346, h=68, rx=6) -->
+  <!-- Stage 1: LOCK -->
+  <rect x="48" y="356" width="346" height="68" rx="6" fill="#1c2128" stroke="#30363d" stroke-width="1"/>
+  <rect x="60" y="368" width="34" height="22" rx="6" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.38)" stroke-width="1"/>
+<text x="77.0" y="383.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#f85149">01</text>
+  <text x="104" y="384" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#f0f6fc">LOCK — Master Panic State</text>
+  <text x="60" y="408" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" fill="#9198a1">Latches <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">state.json</tspan> · CLI <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12" fill="#f85149">exit 3</tspan> / hook <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">exit 2</tspan></text>
+
+  <!-- Stage 2: FREEZE -->
+  <rect x="407" y="356" width="346" height="68" rx="6" fill="#1c2128" stroke="#30363d" stroke-width="1"/>
+  <rect x="419" y="368" width="34" height="22" rx="6" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.38)" stroke-width="1"/>
+<text x="436.0" y="383.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#f85149">02</text>
+  <text x="463" y="384" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#f0f6fc">FREEZE — Process Tree Stop</text>
+  <text x="419" y="408" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" fill="#9198a1">POSIX <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">SIGSTOP</tspan> on agent trees (Win: safe plan)</text>
+
+  <!-- Stage 3: NET-CUT -->
+  <rect x="766" y="356" width="346" height="68" rx="6" fill="#1c2128" stroke="#30363d" stroke-width="1"/>
+  <rect x="778" y="368" width="34" height="22" rx="6" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.38)" stroke-width="1"/>
+<text x="795.0" y="383.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#f85149">03</text>
+  <text x="822" y="384" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#f0f6fc">NET-CUT — Kernel Firewall</text>
+  <text x="778" y="408" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" fill="#9198a1">Blocks TCP/UDP 80·443 · keeps SSH, DNS, loopback</text>
+
+  <!-- Row 2 of Escalation Ladder: Stages 4, 5 (2 cards, w=526, h=64, rx=6) -->
+  <!-- Stage 4: HARDEN -->
+  <rect x="48" y="436" width="526" height="64" rx="6" fill="#1c2128" stroke="#30363d" stroke-width="1"/>
+  <rect x="60" y="448" width="34" height="22" rx="6" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.38)" stroke-width="1"/>
+<text x="77.0" y="463.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#f85149">04</text>
+  <text x="104" y="464" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#f0f6fc">HARDEN — System-Owned State ACLs</text>
+  <text x="60" y="486" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" fill="#9198a1"><tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">/etc/agent-killswitch</tspan> (0755/0644) · <tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">C:\ProgramData</tspan> universal SIDs</text>
+
+  <!-- Stage 5: CLOUD PANIC -->
+  <rect x="586" y="436" width="526" height="64" rx="6" fill="#1c2128" stroke="#30363d" stroke-width="1"/>
+  <rect x="598" y="448" width="34" height="22" rx="6" fill="rgba(248,81,73,0.12)" stroke="rgba(248,81,73,0.38)" stroke-width="1"/>
+<text x="615.0" y="463.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#f85149">05</text>
+  <text x="642" y="464" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#f0f6fc">CLOUD PANIC — Remote Fleet Sync</text>
+  <text x="598" y="486" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" fill="#9198a1"><tspan font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' font-size="12">cloud-sync</tspan> polls 15s TTL · latches remote Master PANIC locally</text>
 </svg>

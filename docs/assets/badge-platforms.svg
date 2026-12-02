@@ -1,15 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="215" height="22" viewBox="0 0 215 22" role="img" aria-label="platforms: Win · Linux · macOS">
+<svg xmlns="http://www.w3.org/2000/svg" width="230" height="24" viewBox="0 0 230 24" role="img" aria-label="platforms: Win · Linux · macOS">
   <title>platforms: Win · Linux · macOS</title>
-  <desc>platforms badge showing Win · Linux · macOS</desc>
-  <clipPath id="r">
-    <rect width="215" height="22" rx="5" fill="#FFFFFF"/>
-  </clipPath>
-  <g clip-path="url(#r)">
-    <rect width="76" height="22" fill="#1E293B"/>
-    <rect x="76" width="139" height="22" fill="#B91C1C"/>
+  <clipPath id="r-platforms"><rect width="230" height="24" rx="6" fill="#fff"/></clipPath>
+  <g clip-path="url(#r-platforms)">
+    <rect width="81" height="24" fill="#161b22"/>
+    <rect x="81" width="149" height="24" fill="#0d1117"/>
+    <line x1="81" y1="0" x2="81" y2="24" stroke="#30363d" stroke-width="1"/>
   </g>
-  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">
-    <text x="38.0" y="15" fill="#E2E8F0">platforms</text>
-    <text x="145.5" y="15" fill="#FFFFFF">Win · Linux · macOS</text>
+  <rect x="0.5" y="0.5" width="229" height="23" rx="5.5" fill="none" stroke="#30363d" stroke-width="1"/>
+  <g font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="600" text-anchor="middle">
+    <text x="40.5" y="16" fill="#9198a1">platforms</text>
+    <text x="155.5" y="16" fill="#f0f6fc">Win · Linux · macOS</text>
   </g>
 </svg>

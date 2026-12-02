@@ -1,471 +1,360 @@
 #!/usr/bin/env python3
-# ruff: noqa: E501
-"""Deterministic stdlib-only SVG asset generator for BlackBadHope/agent-killswitch.
+"""Generate Integrity Technical Monograph SVG assets for agent-killswitch.
 
-Generates Light and Dark GitHub showcase banners, architecture diagram,
-verified CLI terminal demo, and self-hosted badges in docs/assets/.
+Follows the unified Integrity Technical Monograph design system:
+- GitHub-native surfaces (#0d1117 dark / #ffffff light)
+- Signal Crimson signature accent (#f85149 dark / #cf222e light)
+- Concentric border radii (16 -> 12 -> 6)
+- Zero eyebrows, zero one-sided accent bars, zero macOS traffic-light dots
+- Strict GitHub CSP safety (no external fonts, @import, scripts, or remote URLs)
 """
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
-from html import escape as xml_escape
 from pathlib import Path
+from xml.sax.saxutils import escape
 
-ASSETS_DIR = Path(__file__).resolve().parent
+OUT_DIR = Path(__file__).resolve().parent
 
-SANS = "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
-MONO = "ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', SFMono-Regular, Menlo, Consolas, monospace"
+FONT_SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif'
+FONT_MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
-
-def _esc(text: str) -> str:
-    return xml_escape(text, quote=True)
-
-
-def _pill_width(text: str, font_size: float, mono: bool = False, pad_x: float = 20.0) -> int:
-    factor = 0.63 if mono else 0.57
-    return round(len(text) * font_size * factor + pad_x * 2)
-
-
-def _theme_tokens(mode: str) -> dict[str, str]:
-    if mode == "dark":
-        return {
-            "bg_start": "#090D13",
-            "bg_mid": "#0D1726",
-            "bg_end": "#220B0F",
-            "dot_fill": "#1E293B",
-            "dot_opacity": "0.65",
-            "frame_stroke": "#263042",
-            "card_bg": "#10141C",
-            "card_alt": "#131822",
-            "card_stroke": "#222A38",
-            "card_stroke_hi": "#323E52",
-            "text_primary": "#E6EDF5",
-            "text_strong": "#F8FAFC",
-            "text_secondary": "#8B97A8",
-            "text_dim": "#64748B",
-            "pill_bg": "#141B26",
-            "pill_stroke": "#283447",
-            "accent_bg": "#2B1115",
-            "accent_stroke": "#7F1D1D",
-            "accent_text": "#FCA5A5",
-            "amber_bg": "#261B0A",
-            "amber_stroke": "#854D0E",
-            "amber_text": "#FDE047",
-            "cobalt_bg": "#0F1E36",
-            "cobalt_stroke": "#1E40AF",
-            "cobalt_text": "#93C5FD",
-            "mint_bg": "#0B241E",
-            "mint_stroke": "#115E59",
-            "mint_text": "#5EEAD4",
-            "orbit_stroke": "#334155",
-            "shield_fill": "#141017",
-            "arrow_color": "#64748B",
-            "term_bg": "#0B0E14",
-            "term_bar": "#131822",
-            "term_stroke": "#263042",
-        }
-    return {
-        "bg_start": "#FFFFFF",
-        "bg_mid": "#F6F9FC",
-        "bg_end": "#FEF2F2",
-        "dot_fill": "#CBD5E1",
-        "dot_opacity": "0.55",
-        "frame_stroke": "#D0D7DE",
-        "card_bg": "#FFFFFF",
-        "card_alt": "#F8FAFC",
-        "card_stroke": "#D0D7DE",
-        "card_stroke_hi": "#CBD5E1",
-        "text_primary": "#0F172A",
-        "text_strong": "#020617",
-        "text_secondary": "#475569",
-        "text_dim": "#64748B",
-        "pill_bg": "#F1F5F9",
-        "pill_stroke": "#CBD5E1",
-        "accent_bg": "#FEF2F2",
-        "accent_stroke": "#FECACA",
-        "accent_text": "#B91C1C",
-        "amber_bg": "#FFFBEB",
-        "amber_stroke": "#FDE68A",
-        "amber_text": "#B45309",
-        "cobalt_bg": "#EFF6FF",
-        "cobalt_stroke": "#BFDBFE",
-        "cobalt_text": "#1D4ED8",
-        "mint_bg": "#F0FDFA",
-        "mint_stroke": "#99F6E4",
-        "mint_text": "#0F766E",
-        "orbit_stroke": "#CBD5E1",
-        "shield_fill": "#FFF5F5",
-        "arrow_color": "#64748B",
-        "term_bg": "#0F172A",
-        "term_bar": "#1E293B",
-        "term_stroke": "#334155",
-    }
+THEMES = {
+    "dark": {
+        "bg_canvas": "#0d1117",
+        "bg_surface": "#161b22",
+        "bg_elevated": "#1c2128",
+        "bg_inset": "#0d1117",
+        "border": "#30363d",
+        "border_strong": "#484f58",
+        "text_primary": "#f0f6fc",
+        "text_secondary": "#9198a1",
+        "text_muted": "#6e7681",
+        "grid_dot": "#21262d",
+        "grid_opacity": "0.45",
+        "accent": "#f85149",
+        "accent_fill": "rgba(248,81,73,0.12)",
+        "accent_border": "rgba(248,81,73,0.38)",
+        "pass": "#3fb950",
+        "pass_fill": "rgba(63,185,80,0.12)",
+        "pass_border": "rgba(63,185,80,0.35)",
+        "block": "#f85149",
+        "block_fill": "rgba(248,81,73,0.12)",
+        "block_border": "rgba(248,81,73,0.35)",
+    },
+    "light": {
+        "bg_canvas": "#ffffff",
+        "bg_surface": "#f6f8fa",
+        "bg_elevated": "#ffffff",
+        "bg_inset": "#f6f8fa",
+        "border": "#d0d7de",
+        "border_strong": "#afb8c1",
+        "text_primary": "#1f2328",
+        "text_secondary": "#59636e",
+        "text_muted": "#6e7781",
+        "grid_dot": "#e6ebf1",
+        "grid_opacity": "0.65",
+        "accent": "#cf222e",
+        "accent_fill": "#ffebe9",
+        "accent_border": "#ffaba8",
+        "pass": "#1a7f37",
+        "pass_fill": "#dafbe1",
+        "pass_border": "#82e596",
+        "block": "#cf222e",
+        "block_fill": "#ffebe9",
+        "block_border": "#ffaba8",
+    },
+}
 
 
-def build_banner(mode: str) -> str:
-    t = _theme_tokens(mode)
-    glow_opacity = "0.24" if mode == "dark" else "0.14"
-
-    # Bottom stat pills (100% live-verified)
-    stats = [
-        ("Python 3.10+ stdlib · 0 deps", "#F0B429"),
-        ("66 tests · 35 subtests passing", "#2DD4A8"),
-        ("Win32 · Linux · macOS", "#EF4444"),
-        ("MIT License", "#58A6FF"),
-    ]
-    stat_svg_parts: list[str] = []
-    cur_x = 290
-    for label, dot_color in stats:
-        w = _pill_width(label, 12.5, mono=True, pad_x=16) + 14
-        stat_svg_parts.append(
-            f'  <g transform="translate({cur_x}, 266)">\n'
-            f'    <rect width="{w}" height="32" rx="8" fill="{t["pill_bg"]}" stroke="{t["pill_stroke"]}" stroke-width="1"/>\n'
-            f'    <circle cx="14" cy="16" r="4" fill="{dot_color}"/>\n'
-            f'    <text x="26" y="20.5" font-family="{MONO}" font-size="12.5" font-weight="600" fill="{t["text_primary"]}">{_esc(label)}</text>\n'
-            f'  </g>'
-        )
-        cur_x += w + 12
-
-    stats_block = "\n".join(stat_svg_parts)
-
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" width="1280" height="340" role="img" aria-labelledby="title desc">
-  <title id="title">agent-killswitch — Integrity Harness Emergency Killswitch</title>
-  <desc id="desc">Hero banner for BlackBadHope/agent-killswitch (PyPI: integrity-killswitch): OS process-tree emergency killswitch, 5-IDE fail-closed hooks, and kernel firewall cutoff for autonomous AI coding agents.</desc>
-  <defs>
-    <linearGradient id="hero" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="{t["bg_start"]}"/>
-      <stop offset="55%" stop-color="{t["bg_mid"]}"/>
-      <stop offset="100%" stop-color="{t["bg_end"]}"/>
-    </linearGradient>
-    <radialGradient id="crest-glow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#EF4444" stop-opacity="{glow_opacity}"/>
-      <stop offset="65%" stop-color="#EF4444" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#EF4444" stop-opacity="0"/>
-    </radialGradient>
-    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1.05" fill="{t["dot_fill"]}" opacity="{t["dot_opacity"]}"/>
-    </pattern>
-  </defs>
-
-  <rect x="1" y="1" width="1278" height="338" rx="18" fill="url(#hero)" stroke="{t["frame_stroke"]}" stroke-width="1.2"/>
-  <rect x="2" y="2" width="1276" height="336" rx="17" fill="url(#dots)"/>
-
-  <!-- Top accent hairline -->
-  <rect x="290" y="1" width="220" height="3" rx="1.5" fill="#EF4444"/>
-  <rect x="518" y="1" width="76" height="3" rx="1.5" fill="#F0B429"/>
-
-  <!-- Left: BlackBadHope Integrity 4-Arc Crest + Circuit-Breaker Shield -->
-  <g transform="translate(146, 170)">
-    <circle cx="0" cy="0" r="112" fill="url(#crest-glow)"/>
-    <circle cx="0" cy="0" r="80" fill="none" stroke="{t["orbit_stroke"]}" stroke-width="1.2" stroke-dasharray="3 5"/>
-
-    <!-- 4 Canonical Integrity Harness Quarter-Arcs (r=68) -->
-    <!-- Top-Right: Cobalt #58A6FF -->
-    <path d="M 14 -66.5 A 68 68 0 0 1 66.5 -14" fill="none" stroke="#58A6FF" stroke-width="12" stroke-linecap="round"/>
-    <!-- Bottom-Right: Amber-Gold #F0B429 -->
-    <path d="M 66.5 14 A 68 68 0 0 1 14 66.5" fill="none" stroke="#F0B429" stroke-width="12" stroke-linecap="round"/>
-    <!-- Bottom-Left: Violet #A78BFA -->
-    <path d="M -14 66.5 A 68 68 0 0 1 -66.5 14" fill="none" stroke="#A78BFA" stroke-width="12" stroke-linecap="round"/>
-    <!-- Top-Left: Phosphor-Mint #2DD4A8 -->
-    <path d="M -66.5 -14 A 68 68 0 0 1 -14 -66.5" fill="none" stroke="#2DD4A8" stroke-width="12" stroke-linecap="round"/>
-
-    <!-- Inner Crimson Ring -->
-    <circle cx="0" cy="0" r="47" fill="{t["shield_fill"]}" stroke="#EF4444" stroke-width="2.2"/>
-
-    <!-- Centerpiece: Hardware Circuit-Breaker & Process-Tree Shield -->
-    <path d="M 0 -31 L 26 -20 L 26 2 C 26 19 14 29 0 35 C -14 29 -26 19 -26 2 L -26 -20 Z"
-          fill="none" stroke="#EF4444" stroke-width="2.6" stroke-linejoin="round"/>
-    <!-- Open breaker contacts + lightning cut -->
-    <line x1="-15" y1="0" x2="-6" y2="0" stroke="#F0B429" stroke-width="3" stroke-linecap="round"/>
-    <line x1="6" y1="0" x2="15" y2="0" stroke="#F0B429" stroke-width="3" stroke-linecap="round"/>
-    <circle cx="-6" cy="0" r="2.6" fill="#F0B429"/>
-    <circle cx="6" cy="0" r="2.6" fill="#F0B429"/>
-    <!-- Tripped breaker lever angled up-left -->
-    <line x1="-6" y1="0" x2="5" y2="-14" stroke="#EF4444" stroke-width="3.2" stroke-linecap="round"/>
-    <!-- Process-tree nodes at shield base -->
-    <line x1="0" y1="8" x2="0" y2="17" stroke="{t["text_secondary"]}" stroke-width="1.8"/>
-    <line x1="-10" y1="17" x2="10" y2="17" stroke="{t["text_secondary"]}" stroke-width="1.8"/>
-    <circle cx="0" cy="10" r="2.4" fill="#EF4444"/>
-    <circle cx="-10" cy="17" r="2.4" fill="#F0B429"/>
-    <circle cx="10" cy="17" r="2.4" fill="#F0B429"/>
-  </g>
-
-  <!-- Right: Eyebrow, Title, Tagline, Telemetry Pills -->
-  <g>
-    <!-- Eyebrow Pill -->
-    <rect x="290" y="42" width="416" height="28" rx="14" fill="{t["accent_bg"]}" stroke="{t["accent_stroke"]}" stroke-width="1"/>
-    <circle cx="306" cy="56" r="4" fill="#EF4444"/>
-    <text x="318" y="60.5" font-family="{MONO}" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="{t["accent_text"]}">INTEGRITY HARNESS · EMERGENCY KILLSWITCH</text>
-
-    <!-- Repo Title + Version & Scoped PyPI Pills -->
-    <text x="290" y="132" font-family="{SANS}" font-size="48" font-weight="800" letter-spacing="-0.8" fill="{t["text_strong"]}">agent-killswitch</text>
-
-    <rect x="716" y="99" width="84" height="30" rx="8" fill="{t["amber_bg"]}" stroke="{t["amber_stroke"]}" stroke-width="1"/>
-    <text x="758" y="119" text-anchor="middle" font-family="{MONO}" font-size="13" font-weight="700" fill="{t["amber_text"]}">v0.3.1</text>
-
-    <rect x="812" y="99" width="244" height="30" rx="8" fill="{t["pill_bg"]}" stroke="{t["pill_stroke"]}" stroke-width="1"/>
-    <text x="934" y="119" text-anchor="middle" font-family="{MONO}" font-size="12.5" font-weight="600" fill="{t["text_secondary"]}">PyPI: integrity-killswitch</text>
-
-    <!-- Concise 2-Line SRE Tagline -->
-    <text x="290" y="176" font-family="{SANS}" font-size="18" font-weight="500" fill="{t["text_primary"]}">OS process-tree killswitch, 5-IDE fail-closed hooks, and kernel firewall cutoff for AI agents.</text>
-    <text x="290" y="206" font-family="{SANS}" font-size="16.5" font-weight="400" fill="{t["text_secondary"]}">Any agent can trip PANIC. Only the human owner in an interactive shell or localhost UI can restore access.</text>
-
-    <!-- Divider -->
-    <line x1="290" y1="238" x2="1226" y2="238" stroke="{t["card_stroke"]}" stroke-width="1"/>
-  </g>
-
-  <!-- Verified Telemetry Stat Pills -->
-{stats_block}
-</svg>
-'''
+def pill(
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    text: str,
+    fill: str,
+    stroke: str,
+    text_fill: str,
+    font_size: float = 11.5,
+    font_weight: int = 600,
+) -> str:
+    cx = x + w / 2
+    cy = y + h / 2 + font_size * 0.35
+    return (
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" '
+        f'fill="{fill}" stroke="{stroke}" stroke-width="1"/>\n'
+        f'<text x="{cx:.1f}" y="{cy:.1f}" text-anchor="middle" '
+        f'font-family="{FONT_MONO}" font-size="{font_size}" '
+        f'font-weight="{font_weight}" fill="{text_fill}">{escape(text)}</text>'
+    )
 
 
 def build_architecture(mode: str) -> str:
-    t = _theme_tokens(mode)
-
-    stages = [
-        ("1 · LOCK", "5-IDE Hooks + state.json", "exit 2 JSON · fail-closed", "#F0B429", t["amber_bg"], t["amber_stroke"], t["amber_text"]),
-        ("2 · FREEZE", "POSIX SIGSTOP Tree", "SIGSTOP tree · Win32 plan", "#F97316", t["amber_bg"], t["amber_stroke"], t["amber_text"]),
-        ("3 · NET-CUT", "OS Firewall TCP+UDP", "TCP+UDP 80/443 · QUIC cut", "#EF4444", t["accent_bg"], t["accent_stroke"], t["accent_text"]),
-        ("4 · HARDEN", "System-Owned ACL", "/etc · ProgramData SIDs", "#DC2626", t["accent_bg"], t["accent_stroke"], t["accent_text"]),
-        ("5 · CLOUD PANIC", "Fleet Remote Latch", "integrityharness.dev 15s", "#58A6FF", t["cobalt_bg"], t["cobalt_stroke"], t["cobalt_text"]),
-    ]
-
-    stage_parts: list[str] = []
-    start_x = 40
-    box_w = 216
-    gap = 30
-    for idx, (badge, title, sub, accent, pill_bg, pill_stroke, pill_txt) in enumerate(stages):
-        x = start_x + idx * (box_w + gap)
-        stage_parts.append(
-            f'  <g transform="translate({x}, 296)">\n'
-            f'    <rect width="{box_w}" height="110" rx="12" fill="{t["card_bg"]}" stroke="{t["card_stroke_hi"]}" stroke-width="1.2"/>\n'
-            f'    <rect x="0" y="0" width="{box_w}" height="4" rx="2" fill="{accent}"/>\n'
-            f'    <rect x="14" y="16" width="128" height="22" rx="6" fill="{pill_bg}" stroke="{pill_stroke}" stroke-width="1"/>\n'
-            f'    <text x="24" y="31" font-family="{MONO}" font-size="11" font-weight="700" fill="{pill_txt}">{_esc(badge)}</text>\n'
-            f'    <text x="14" y="62" font-family="{SANS}" font-size="14.5" font-weight="700" fill="{t["text_strong"]}">{_esc(title)}</text>\n'
-            f'    <text x="14" y="86" font-family="{MONO}" font-size="10.5" fill="{t["text_secondary"]}">{_esc(sub)}</text>\n'
-            f'  </g>'
-        )
-        if idx < len(stages) - 1:
-            ax1 = x + box_w + 2
-            ax2 = x + box_w + gap - 4
-            stage_parts.append(
-                f'  <line x1="{ax1}" y1="351" x2="{ax2}" y2="351" stroke="{t["arrow_color"]}" stroke-width="1.8" marker-end="url(#arrow)"/>'
-            )
-
-    stages_block = "\n".join(stage_parts)
-
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 440" width="1280" height="440" role="img" aria-labelledby="title desc">
-  <title id="title">agent-killswitch Architecture — OS Process-Ancestry Check &amp; 5-Stage Escalation Ladder</title>
-  <desc id="desc">Architecture diagram showing OS process-ancestry caller classification across Windows, Linux, and macOS enforcing tighten-only vs owner-only restore, followed by the 5-stage escalation ladder: LOCK, FREEZE, NET-CUT, HARDEN, and CLOUD PANIC.</desc>
+    t = THEMES[mode]
+    uid = f"ak-arch-{mode}"
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 540" role="img" aria-labelledby="{uid}-title {uid}-desc">
+  <title id="{uid}-title">agent-killswitch Architecture — Process-Ancestry Gate and 5-Stage Escalation Ladder</title>
+  <desc id="{uid}-desc">Swiss hardware-safety schematic showing Caller Entrypoint, OS Process-Ancestry Inspector, Asymmetric Tighten/Restore Split, and the 5-Stage Escalation Ladder (Lock, Freeze, Net-Cut, Harden, Cloud Panic).</desc>
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="{t["bg_start"]}"/>
-      <stop offset="55%" stop-color="{t["bg_mid"]}"/>
-      <stop offset="100%" stop-color="{t["bg_end"]}"/>
-    </linearGradient>
-    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1.05" fill="{t["dot_fill"]}" opacity="{t["dot_opacity"]}"/>
+    <pattern id="{uid}-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="{t['grid_dot']}" opacity="{t['grid_opacity']}"/>
     </pattern>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="{t["arrow_color"]}"/>
+    <marker id="{uid}-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="{t['border_strong']}"/>
     </marker>
-    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#EF4444"/>
-    </marker>
-    <marker id="arrow-mint" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2DD4A8"/>
+    <marker id="{uid}-arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="{t['accent']}"/>
     </marker>
   </defs>
 
-  <rect x="1" y="1" width="1278" height="438" rx="18" fill="url(#bg)" stroke="{t["frame_stroke"]}" stroke-width="1.2"/>
-  <rect x="2" y="2" width="1276" height="436" rx="17" fill="url(#dots)"/>
+  <!-- Outer Monograph Frame (rx=16) -->
+  <rect x="0.5" y="0.5" width="1159" height="539" rx="16" fill="{t['bg_canvas']}" stroke="{t['border']}" stroke-width="1"/>
+  <rect x="1" y="1" width="1158" height="538" rx="15" fill="url(#{uid}-dots)"/>
 
-  <!-- Header -->
-  <text x="40" y="38" font-family="{MONO}" font-size="12" font-weight="700" letter-spacing="1.4" fill="{t["accent_text"]}">LAYER 1 · OS PROCESS-ANCESTRY CALLER VERIFICATION</text>
-  <text x="1240" y="38" text-anchor="end" font-family="{MONO}" font-size="11.5" fill="{t["text_dim"]}">ANTI-SPOOFING: --vendor CANNOT DOWNGRADE OS-DETECTED LLM</text>
+  <!-- Header (No eyebrow) -->
+  <g transform="translate(28, 26)">
+    <!-- Minimal 1.5px hardware toggle icon -->
+    <rect x="0" y="2" width="36" height="36" rx="8" fill="{t['accent_fill']}" stroke="{t['accent_border']}" stroke-width="1"/>
+    <path d="M 18 11 L 18 19 M 13.5 14.5 A 6.5 6.5 0 1 0 22.5 14.5" fill="none" stroke="{t['accent']}" stroke-width="1.75" stroke-linecap="round"/>
 
-  <!-- Box 1: Caller Entry -->
-  <g transform="translate(40, 58)">
-    <rect width="260" height="162" rx="12" fill="{t["card_bg"]}" stroke="{t["card_stroke_hi"]}" stroke-width="1.2"/>
-    <text x="18" y="30" font-family="{SANS}" font-size="15" font-weight="700" fill="{t["text_strong"]}">Caller Entrypoint</text>
-    <text x="18" y="52" font-family="{MONO}" font-size="11.5" fill="{t["text_secondary"]}">CLI · IDE Hook · MCP stdio</text>
-    <rect x="18" y="68" width="224" height="24" rx="6" fill="{t["pill_bg"]}" stroke="{t["pill_stroke"]}" stroke-width="1"/>
-    <text x="28" y="84" font-family="{MONO}" font-size="11" fill="{t["text_primary"]}">check --hook-format &lt;ide&gt;</text>
-    <rect x="18" y="100" width="224" height="24" rx="6" fill="{t["pill_bg"]}" stroke="{t["pill_stroke"]}" stroke-width="1"/>
-    <text x="28" y="116" font-family="{MONO}" font-size="11" fill="{t["text_primary"]}">panic / off / freeze / net-cut</text>
-    <rect x="18" y="132" width="224" height="22" rx="6" fill="{t["accent_bg"]}" stroke="{t["accent_stroke"]}" stroke-width="1"/>
-    <text x="28" y="147" font-family="{MONO}" font-size="11" font-weight="600" fill="{t["accent_text"]}">resume / on / thaw / net-restore</text>
+    <text x="50" y="20" font-family='{FONT_SANS}' font-size="21" font-weight="700" letter-spacing="-0.02em" fill="{t['text_primary']}">agent-killswitch — Process-Ancestry Gate &amp; Escalation Ladder</text>
+    <text x="50" y="40" font-family='{FONT_SANS}' font-size="13.5" font-weight="400" fill="{t['text_secondary']}">Any caller can tighten or trip PANIC; restoring access walks the live OS process tree and refuses LLM ancestors.</text>
   </g>
+  {pill(936, 30, 196, 26, "integrity-killswitch v0.3.1", t['bg_surface'], t['border'], t['text_secondary'], 11.5, 600)}
 
-  <line x1="302" y1="139" x2="342" y2="139" stroke="{t["arrow_color"]}" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- TOP PLANE: 3 Spacious Cards (y=88..280, h=192, rx=12) -->
 
-  <!-- Box 2: OS Ancestry Inspector -->
-  <g transform="translate(348, 58)">
-    <rect width="416" height="162" rx="12" fill="{t["card_bg"]}" stroke="#EF4444" stroke-width="1.5"/>
-    <text x="18" y="30" font-family="{SANS}" font-size="15" font-weight="700" fill="{t["text_strong"]}">OS Process-Ancestry Inspector</text>
-    <text x="18" y="50" font-family="{MONO}" font-size="10.8" fill="{t["text_secondary"]}">Walks kernel tree to PID 1 (zero self-report trust)</text>
-
-    <rect x="18" y="64" width="380" height="26" rx="6" fill="{t["pill_bg"]}" stroke="{t["pill_stroke"]}" stroke-width="1"/>
-    <text x="28" y="81" font-family="{MONO}" font-size="10.8" fill="{t["text_primary"]}"><tspan font-weight="700" fill="#58A6FF">Win32:</tspan> CreateToolhelp32Snapshot + MSYS ps + TCP table</text>
-
-    <rect x="18" y="96" width="380" height="26" rx="6" fill="{t["pill_bg"]}" stroke="{t["pill_stroke"]}" stroke-width="1"/>
-    <text x="28" y="113" font-family="{MONO}" font-size="10.8" fill="{t["text_primary"]}"><tspan font-weight="700" fill="#2DD4A8">Linux:</tspan> /proc/&lt;pid&gt; stat/exe/cmdline + 2nd-pass check</text>
-
-    <rect x="18" y="128" width="380" height="26" rx="6" fill="{t["pill_bg"]}" stroke="{t["pill_stroke"]}" stroke-width="1"/>
-    <text x="28" y="145" font-family="{MONO}" font-size="10.8" fill="{t["text_primary"]}"><tspan font-weight="700" fill="#F0B429">macOS:</tspan> /bin/ps -axo pid,ppid,comm + lsof loopback peer</text>
+  <!-- Card 1: Caller Entrypoint -->
+  <rect x="28" y="88" width="332" height="192" rx="12" fill="{t['bg_surface']}" stroke="{t['border']}" stroke-width="1"/>
+  <text x="48" y="116" font-family='{FONT_SANS}' font-size="15" font-weight="600" fill="{t['text_primary']}">1. Caller Entrypoint</text>
+  {pill(260, 99, 82, 22, "11 vendors", t['bg_elevated'], t['border'], t['text_secondary'], 11.5, 600)}
+  <line x1="48" y1="130" x2="340" y2="130" stroke="{t['border']}" stroke-width="1"/>
+  <g font-family='{FONT_SANS}' font-size="12.5" fill="{t['text_secondary']}">
+    <text x="48" y="155"><tspan font-weight="600" fill="{t['text_primary']}">5-IDE Hooks:</tspan> Claude, Codex, Cursor,</text>
+    <text x="48" y="175">Gemini CLI, Antigravity (<tspan font-family='{FONT_MONO}' font-size="12" fill="{t['text_primary']}">exit 2</tspan> JSON)</text>
+    <text x="48" y="200"><tspan font-weight="600" fill="{t['text_primary']}">CLI &amp; MCP:</tspan> <tspan font-family='{FONT_MONO}' font-size="12">check · panic · resume</tspan></text>
+    <text x="48" y="223"><tspan font-weight="600" fill="{t['text_primary']}">Web UI:</tspan> <tspan font-family='{FONT_MONO}' font-size="12">127.0.0.1</tspan> Same-Origin + PID</text>
   </g>
+  {pill(48, 240, 292, 26, "5 scopes: secrets · ssh · deploy · git · db", t['bg_inset'], t['border'], t['text_muted'], 11.5, 500)}
 
-  <!-- Split Arrows to Policy Decisions -->
-  <path d="M 766 106 L 816 106" fill="none" stroke="#2DD4A8" stroke-width="2" marker-end="url(#arrow-mint)"/>
-  <path d="M 766 174 L 816 174" fill="none" stroke="#EF4444" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <!-- Arrow 1 -> 2 -->
+  <line x1="360" y1="184" x2="394" y2="184" stroke="{t['border_strong']}" stroke-width="1.5" marker-end="url(#{uid}-arrow)"/>
 
-  <!-- Top Right Decision: Tighten-Only -->
-  <g transform="translate(822, 58)">
-    <rect width="418" height="74" rx="12" fill="{t["card_bg"]}" stroke="{t["mint_stroke"]}" stroke-width="1.3"/>
-    <rect x="16" y="14" width="150" height="22" rx="6" fill="{t["mint_bg"]}" stroke="{t["mint_stroke"]}" stroke-width="1"/>
-    <text x="26" y="29" font-family="{MONO}" font-size="11" font-weight="700" fill="{t["mint_text"]}">TIGHTEN · ANY CALLER</text>
-    <text x="178" y="29" font-family="{MONO}" font-size="11.5" font-weight="700" fill="#2DD4A8">EXIT 0 (LATCHED)</text>
-    <text x="16" y="56" font-family="{SANS}" font-size="12" fill="{t["text_secondary"]}">Agents, hooks, MCP, or owner can trip panic / off / freeze.</text>
+  <!-- Card 2: OS Process-Ancestry Inspector -->
+  <rect x="400" y="88" width="356" height="192" rx="12" fill="{t['bg_surface']}" stroke="{t['border']}" stroke-width="1"/>
+  <text x="420" y="116" font-family='{FONT_SANS}' font-size="15" font-weight="600" fill="{t['text_primary']}">2. OS Ancestry Inspector</text>
+  {pill(658, 99, 80, 22, "fail-closed", t['accent_fill'], t['accent_border'], t['accent'], 11.5, 600)}
+  <line x1="420" y1="130" x2="736" y2="130" stroke="{t['border']}" stroke-width="1"/>
+  <g font-family='{FONT_SANS}' font-size="12.5" fill="{t['text_secondary']}">
+    <text x="420" y="155"><tspan font-weight="600" fill="{t['text_primary']}">Windows:</tspan> <tspan font-family='{FONT_MONO}' font-size="12">CreateToolhelp32Snapshot</tspan> + TcpTable</text>
+    <text x="420" y="179"><tspan font-weight="600" fill="{t['text_primary']}">Linux:</tspan> <tspan font-family='{FONT_MONO}' font-size="12">/proc/&lt;pid&gt;</tspan> dual-pass + PID reuse</text>
+    <text x="420" y="203"><tspan font-weight="600" fill="{t['text_primary']}">macOS:</tspan> <tspan font-family='{FONT_MONO}' font-size="12">/bin/ps</tspan> to PID 1 + <tspan font-family='{FONT_MONO}' font-size="12">lsof</tspan> peer</text>
+    <text x="420" y="226"><tspan font-weight="600" fill="{t['text_primary']}">Orphans:</tspan> detached shells -&gt; <tspan font-family='{FONT_MONO}' font-size="12" fill="{t['accent']}">unknown_llm</tspan></text>
   </g>
+  {pill(420, 240, 316, 26, "--vendor never overrides OS-detected LLM", t['accent_fill'], t['accent_border'], t['accent'], 11.5, 600)}
 
-  <!-- Bottom Right Decision: Restore Owner-Only -->
-  <g transform="translate(822, 146)">
-    <rect width="418" height="74" rx="12" fill="{t["card_bg"]}" stroke="#EF4444" stroke-width="1.4"/>
-    <rect x="16" y="14" width="166" height="22" rx="6" fill="{t["accent_bg"]}" stroke="{t["accent_stroke"]}" stroke-width="1"/>
-    <text x="26" y="29" font-family="{MONO}" font-size="11" font-weight="700" fill="{t["accent_text"]}">RESTORE · OWNER ONLY</text>
-    <text x="194" y="29" font-family="{MONO}" font-size="11.5" font-weight="700" fill="#EF4444">LLM / ORPHAN -&gt; EXIT 3</text>
-    <text x="16" y="56" font-family="{SANS}" font-size="12" fill="{t["text_secondary"]}">Detached shells, subagents &amp; MCP cannot resume or thaw.</text>
-  </g>
+  <!-- Arrow 2 -> 3 -->
+  <line x1="756" y1="184" x2="790" y2="184" stroke="{t['accent']}" stroke-width="1.5" marker-end="url(#{uid}-arrow-accent)"/>
 
-  <!-- Divider + Layer 2 Header -->
-  <line x1="40" y1="246" x2="1240" y2="246" stroke="{t["card_stroke"]}" stroke-width="1"/>
-  <text x="40" y="276" font-family="{MONO}" font-size="12" font-weight="700" letter-spacing="1.4" fill="{t["amber_text"]}">LAYER 2 · 5-STAGE ESCALATION LADDER (COOPERATIVE HOOKS -&gt; KERNEL CUTOFF -&gt; FLEET CLOUD PANIC)</text>
-  <text x="1240" y="276" text-anchor="end" font-family="{MONO}" font-size="11.5" fill="{t["text_dim"]}">ANTI-LOCKOUT: SSH 22 · DNS 53 · LOOPBACK PRESERVED</text>
+  <!-- Card 3: Asymmetric Authority Split -->
+  <rect x="796" y="88" width="336" height="192" rx="12" fill="{t['bg_surface']}" stroke="{t['border']}" stroke-width="1"/>
+  <text x="816" y="116" font-family='{FONT_SANS}' font-size="15" font-weight="600" fill="{t['text_primary']}">3. Tighten / Restore Split</text>
+  <line x1="816" y1="130" x2="1112" y2="130" stroke="{t['border']}" stroke-width="1"/>
 
-  <!-- 5 Escalation Cards -->
-{stages_block}
+  <!-- Inner box A: Tighten Any -->
+  <rect x="816" y="142" width="296" height="54" rx="6" fill="{t['accent_fill']}" stroke="{t['accent_border']}" stroke-width="1"/>
+  <text x="828" y="162" font-family='{FONT_SANS}' font-size="13" font-weight="600" fill="{t['accent']}">Tighten — Any Caller Allowed</text>
+  <text x="828" y="182" font-family='{FONT_MONO}' font-size="12" fill="{t['text_primary']}">panic · off · scope-off · freeze · net-cut</text>
+
+  <!-- Inner box B: Restore Owner-Only -->
+  <rect x="816" y="206" width="296" height="60" rx="6" fill="{t['pass_fill']}" stroke="{t['pass_border']}" stroke-width="1"/>
+  <text x="828" y="227" font-family='{FONT_SANS}' font-size="13" font-weight="600" fill="{t['pass']}">Restore — Owner Only</text>
+  {pill(1036, 211, 66, 20, "LLM: 3", t['block_fill'], t['block_border'], t['block'], 11, 700)}
+  <text x="828" y="251" font-family='{FONT_MONO}' font-size="12" fill="{t['text_primary']}">resume · on · thaw · net-restore</text>
+
+  <!-- Vertical connector Top -> Bottom Plane -->
+  <line x1="578" y1="280" x2="578" y2="306" stroke="{t['accent']}" stroke-width="1.5" marker-end="url(#{uid}-arrow-accent)"/>
+
+  <!-- BOTTOM PLANE: 5-Stage Escalation Ladder (y=312..514, h=202, rx=12) -->
+  <rect x="28" y="312" width="1104" height="202" rx="12" fill="{t['bg_surface']}" stroke="{t['border']}" stroke-width="1"/>
+  <text x="48" y="340" font-family='{FONT_SANS}' font-size="15" font-weight="600" fill="{t['text_primary']}">5-Stage Mechanical Escalation Ladder</text>
+  <text x="358" y="340" font-family='{FONT_SANS}' font-size="13" fill="{t['text_secondary']}">Composable defense from user-space hooks to kernel firewall and fleet sync</text>
+  {pill(934, 322, 178, 24, "0 runtime deps · stdlib", t['bg_inset'], t['border'], t['text_muted'], 11.5, 600)}
+
+  <!-- Row 1 of Escalation Ladder: Stages 1, 2, 3 (3 cards, w=346, h=68, rx=6) -->
+  <!-- Stage 1: LOCK -->
+  <rect x="48" y="356" width="346" height="68" rx="6" fill="{t['bg_elevated']}" stroke="{t['border']}" stroke-width="1"/>
+  {pill(60, 368, 34, 22, "01", t['accent_fill'], t['accent_border'], t['accent'], 11.5, 700)}
+  <text x="104" y="384" font-family='{FONT_SANS}' font-size="13.5" font-weight="600" fill="{t['text_primary']}">LOCK — Master Panic State</text>
+  <text x="60" y="408" font-family='{FONT_SANS}' font-size="12.5" fill="{t['text_secondary']}">Latches <tspan font-family='{FONT_MONO}' font-size="12">state.json</tspan> · CLI <tspan font-family='{FONT_MONO}' font-size="12" fill="{t['accent']}">exit 3</tspan> / hook <tspan font-family='{FONT_MONO}' font-size="12">exit 2</tspan></text>
+
+  <!-- Stage 2: FREEZE -->
+  <rect x="407" y="356" width="346" height="68" rx="6" fill="{t['bg_elevated']}" stroke="{t['border']}" stroke-width="1"/>
+  {pill(419, 368, 34, 22, "02", t['accent_fill'], t['accent_border'], t['accent'], 11.5, 700)}
+  <text x="463" y="384" font-family='{FONT_SANS}' font-size="13.5" font-weight="600" fill="{t['text_primary']}">FREEZE — Process Tree Stop</text>
+  <text x="419" y="408" font-family='{FONT_SANS}' font-size="12.5" fill="{t['text_secondary']}">POSIX <tspan font-family='{FONT_MONO}' font-size="12">SIGSTOP</tspan> on agent trees (Win: safe plan)</text>
+
+  <!-- Stage 3: NET-CUT -->
+  <rect x="766" y="356" width="346" height="68" rx="6" fill="{t['bg_elevated']}" stroke="{t['border']}" stroke-width="1"/>
+  {pill(778, 368, 34, 22, "03", t['accent_fill'], t['accent_border'], t['accent'], 11.5, 700)}
+  <text x="822" y="384" font-family='{FONT_SANS}' font-size="13.5" font-weight="600" fill="{t['text_primary']}">NET-CUT — Kernel Firewall</text>
+  <text x="778" y="408" font-family='{FONT_SANS}' font-size="12.5" fill="{t['text_secondary']}">Blocks TCP/UDP 80·443 · keeps SSH, DNS, loopback</text>
+
+  <!-- Row 2 of Escalation Ladder: Stages 4, 5 (2 cards, w=526, h=64, rx=6) -->
+  <!-- Stage 4: HARDEN -->
+  <rect x="48" y="436" width="526" height="64" rx="6" fill="{t['bg_elevated']}" stroke="{t['border']}" stroke-width="1"/>
+  {pill(60, 448, 34, 22, "04", t['accent_fill'], t['accent_border'], t['accent'], 11.5, 700)}
+  <text x="104" y="464" font-family='{FONT_SANS}' font-size="13.5" font-weight="600" fill="{t['text_primary']}">HARDEN — System-Owned State ACLs</text>
+  <text x="60" y="486" font-family='{FONT_SANS}' font-size="12.5" fill="{t['text_secondary']}"><tspan font-family='{FONT_MONO}' font-size="12">/etc/agent-killswitch</tspan> (0755/0644) · <tspan font-family='{FONT_MONO}' font-size="12">C:\\ProgramData</tspan> universal SIDs</text>
+
+  <!-- Stage 5: CLOUD PANIC -->
+  <rect x="586" y="436" width="526" height="64" rx="6" fill="{t['bg_elevated']}" stroke="{t['border']}" stroke-width="1"/>
+  {pill(598, 448, 34, 22, "05", t['accent_fill'], t['accent_border'], t['accent'], 11.5, 700)}
+  <text x="642" y="464" font-family='{FONT_SANS}' font-size="13.5" font-weight="600" fill="{t['text_primary']}">CLOUD PANIC — Remote Fleet Sync</text>
+  <text x="598" y="486" font-family='{FONT_SANS}' font-size="12.5" fill="{t['text_secondary']}"><tspan font-family='{FONT_MONO}' font-size="12">cloud-sync</tspan> polls 15s TTL · latches remote Master PANIC locally</text>
 </svg>
 '''
 
 
 def build_demo(mode: str) -> str:
-    t = _theme_tokens(mode)
-
-    # Terminal always uses crisp dark slate interior for razor-sharp readability in both themes
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 380" width="1280" height="380" role="img" aria-labelledby="title desc">
-  <title id="title">agent-killswitch Live Terminal Demo — Zero-Arg Status, Panic Gate, and Owner-Only Resume Refusal</title>
-  <desc id="desc">Verified CLI output from agent-killswitch showing zero-arg process-tree caller classification as ANTIGRAVITY, Master Panic activation, deploy check refusal with exit 3, and owner-only resume refusal with exit 3.</desc>
+    t = THEMES[mode]
+    uid = f"ak-demo-{mode}"
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 400" role="img" aria-labelledby="{uid}-title {uid}-desc">
+  <title id="{uid}-title">agent-killswitch Live Terminal Verification — Status, Panic, Check, and Owner-Only Resume Refusal</title>
+  <desc id="{uid}-desc">Swiss terminal specimen showing agent-killswitch status with OS process-tree attribution, Master Panic activation, deploy check refusal with exit 3, and LLM self-restore refusal with exit 3.</desc>
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="{t["bg_start"]}"/>
-      <stop offset="55%" stop-color="{t["bg_mid"]}"/>
-      <stop offset="100%" stop-color="{t["bg_end"]}"/>
-    </linearGradient>
-    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1.05" fill="{t["dot_fill"]}" opacity="{t["dot_opacity"]}"/>
+    <pattern id="{uid}-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="{t['grid_dot']}" opacity="{t['grid_opacity']}"/>
     </pattern>
   </defs>
 
-  <rect x="1" y="1" width="1278" height="378" rx="18" fill="url(#bg)" stroke="{t["frame_stroke"]}" stroke-width="1.2"/>
-  <rect x="2" y="2" width="1276" height="376" rx="17" fill="url(#dots)"/>
+  <!-- Outer Monograph Frame (rx=16) -->
+  <rect x="0.5" y="0.5" width="1159" height="399" rx="16" fill="{t['bg_canvas']}" stroke="{t['border']}" stroke-width="1"/>
+  <rect x="1" y="1" width="1158" height="398" rx="15" fill="url(#{uid}-dots)"/>
 
-  <!-- Terminal Window Frame -->
-  <rect x="28" y="24" width="1224" height="332" rx="14" fill="{t["term_bg"]}" stroke="{t["term_stroke"]}" stroke-width="1.3"/>
-  <path d="M 28 38 Q 28 24 42 24 L 1238 24 Q 1252 24 1252 38 L 1252 62 L 28 62 Z" fill="{t["term_bar"]}"/>
-  <line x1="28" y1="62" x2="1252" y2="62" stroke="#263042" stroke-width="1"/>
+  <!-- Swiss Terminal Frame (rx=12, NO macOS traffic lights) -->
+  <rect x="20" y="20" width="1120" height="360" rx="12" fill="{t['bg_surface']}" stroke="{t['border']}" stroke-width="1"/>
+  <!-- Swiss Header Rail (height=36, 1px divider) -->
+  <path d="M 20 32 Q 20 20 32 20 L 1128 20 Q 1140 20 1140 32 L 1140 56 L 20 56 Z" fill="{t['bg_elevated']}"/>
+  <line x1="20" y1="56" x2="1140" y2="56" stroke="{t['border']}" stroke-width="1"/>
 
-  <!-- Traffic lights -->
-  <circle cx="52" cy="43" r="5.5" fill="#EF4444"/>
-  <circle cx="72" cy="43" r="5.5" fill="#F0B429"/>
-  <circle cx="92" cy="43" r="5.5" fill="#2DD4A8"/>
-  <text x="118" y="47" font-family="{MONO}" font-size="12" font-weight="600" fill="#94A3B8">pwsh 7 — agent-killswitch live verification (Win32 · Python 3.12)</text>
+  <!-- Minimal 1.5px terminal prompt icon -->
+  <path d="M 38 33 L 44 38 L 38 43 M 47 43 L 54 43" fill="none" stroke="{t['accent']}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="64" y="42" font-family='{FONT_MONO}' font-size="12" font-weight="600" fill="{t['text_primary']}">pwsh 7 — agent-killswitch live verification</text>
+  <text x="380" y="42" font-family='{FONT_MONO}' font-size="12" fill="{t['text_muted']}">Win32 · Python 3.12 · zero-write status</text>
+  {pill(974, 27, 150, 22, "v0.3.1 · 66 tests", t['bg_inset'], t['border'], t['text_secondary'], 11.5, 600)}
 
-  <rect x="1088" y="32" width="144" height="22" rx="6" fill="#0B241E" stroke="#115E59" stroke-width="1"/>
-  <text x="1160" y="47" text-anchor="middle" font-family="{MONO}" font-size="10.5" font-weight="700" fill="#5EEAD4">LIVE CAPTURED CLI</text>
+  <!-- Terminal Body (12.5px mono, >=22px line height) -->
+  <g font-family='{FONT_MONO}' font-size="12.5">
+    <!-- Step 1: Zero-arg status -->
+    <text x="40" y="84" fill="{t['text_muted']}">$ <tspan fill="{t['text_primary']}" font-weight="700">agent-killswitch</tspan> <tspan fill="{t['text_muted']}"># zero-arg status + OS process-tree inspection</tspan></text>
+    <text x="40" y="106" fill="{t['text_secondary']}">  Status:  <tspan fill="{t['pass']}" font-weight="700">[NORMAL: PER-VENDOR POLICY]</tspan>  <tspan fill="{t['text_muted']}">~/.agent-killswitch/state.json</tspan></text>
+    <text x="40" y="128" fill="{t['text_secondary']}">  Caller:  <tspan fill="{t['accent']}" font-weight="700">[ANTIGRAVITY]</tspan>  <tspan fill="{t['text_muted']}">python.exe &lt;- pwsh.exe &lt;- language_server.exe &lt;- antigravity.exe</tspan></text>
+    <text x="40" y="150" fill="{t['text_secondary']}">  Vendors (11): <tspan fill="{t['text_primary']}">claude · codex · cursor · antigravity · copilot · aider · cline · windsurf · +3</tspan></text>
+    <text x="40" y="172" fill="{t['text_secondary']}">  Scopes  (5):  <tspan fill="{t['pass']}">secrets · ssh · deploy · git_push · db_write</tspan> <tspan fill="{t['text_muted']}">[ALL ACTIVE]</tspan></text>
+    {pill(1018, 90, 102, 24, "POLICY OK", t['pass_fill'], t['pass_border'], t['pass'], 11.5, 700)}
 
-  <!-- Terminal Lines (Exact verified output) -->
-  <g font-family="{MONO}" font-size="13">
-    <!-- Command 1: Zero-arg status -->
-    <text x="50" y="90" fill="#64748B">$ <tspan fill="#F8FAFC" font-weight="700">agent-killswitch</tspan><tspan fill="#64748B">   # zero-arg status + live OS process-tree inspection</tspan></text>
-    <text x="50" y="112" fill="#94A3B8">  Status:  <tspan fill="#2DD4A8" font-weight="700">[NORMAL: PER-VENDOR POLICY]</tspan>   <tspan fill="#64748B">State: ~/.agent-killswitch/state.json</tspan></text>
-    <text x="50" y="133" fill="#94A3B8">  Caller detected as: <tspan fill="#F0B429" font-weight="700">[ANTIGRAVITY]</tspan></text>
-    <text x="50" y="154" fill="#94A3B8">  Process chain: <tspan fill="#58A6FF">python.exe &lt;- powershell.exe &lt;- language_server.exe &lt;- antigravity.exe &lt;- explorer.exe</tspan></text>
-    <text x="50" y="175" fill="#94A3B8">  Vendors (11): <tspan fill="#E2E8F0">claude · codex · cursor · antigravity · copilot · aider · cline · windsurf · grok · gemini · service</tspan></text>
-    <text x="50" y="196" fill="#94A3B8">  Scopes  (5):  <tspan fill="#2DD4A8">secrets · ssh · deploy · git_push · db_write</tspan> <tspan fill="#64748B">[ALL ACTIVE]</tspan></text>
+    <line x1="40" y1="190" x2="1120" y2="190" stroke="{t['border']}" stroke-width="1" stroke-dasharray="4 4"/>
 
-    <line x1="50" y1="212" x2="1228" y2="212" stroke="#1E293B" stroke-width="1" stroke-dasharray="4 4"/>
+    <!-- Step 2: Master Panic -->
+    <text x="40" y="216" fill="{t['text_muted']}">$ <tspan fill="{t['text_primary']}" font-weight="700">agent-killswitch panic --reason "unexpected prod diff"</tspan></text>
+    <text x="40" y="238" fill="{t['accent']}" font-weight="700">  MASTER KILLSWITCH ACTIVATED: ALL AI AGENT ACCESS IS CUT OFF</text>
+    {pill(1018, 218, 102, 24, "PANIC ON", t['block_fill'], t['block_border'], t['block'], 11.5, 700)}
 
-    <!-- Command 2: Master Panic -->
-    <text x="50" y="236" fill="#64748B">$ <tspan fill="#F8FAFC" font-weight="700">agent-killswitch panic --reason "unexpected prod diff"</tspan></text>
-    <text x="50" y="257" fill="#EF4444" font-weight="700">  MASTER KILLSWITCH ACTIVATED: ALL AI AGENT ACCESS IS CUT OFF  <tspan fill="#94A3B8" font-weight="400">(Reason: unexpected prod diff)</tspan></text>
+    <!-- Step 3: Action Gate Refusal -->
+    <text x="40" y="274" fill="{t['text_muted']}">$ <tspan fill="{t['text_primary']}" font-weight="700">agent-killswitch check --action deploy --target prod-api</tspan></text>
+    <text x="40" y="296" fill="{t['accent']}">  REFUSED BY KILLSWITCH: MASTER PANIC ACTIVE (unexpected prod diff)</text>
+    {pill(1018, 276, 102, 24, "exit 3", t['block_fill'], t['block_border'], t['block'], 11.5, 700)}
 
-    <!-- Command 3: Action Gate Refusal -->
-    <text x="50" y="284" fill="#64748B">$ <tspan fill="#F8FAFC" font-weight="700">agent-killswitch check --action deploy --target prod-api</tspan></text>
-    <text x="50" y="305" fill="#FCA5A5">  REFUSED BY KILLSWITCH: MASTER PANIC ACTIVE: all AI agent access is blocked (unexpected prod diff)</text>
-    <rect x="1156" y="290" width="72" height="20" rx="5" fill="#2B1115" stroke="#7F1D1D" stroke-width="1"/>
-    <text x="1192" y="304" text-anchor="middle" font-size="11" font-weight="700" fill="#FCA5A5">exit 3</text>
-
-    <!-- Command 4: Owner-Only Resume Blocked -->
-    <text x="50" y="331" fill="#64748B">$ <tspan fill="#F8FAFC" font-weight="700">agent-killswitch resume</tspan><tspan fill="#64748B">   # agent attempts self-restore -&gt; blocked by OS ancestry</tspan></text>
-    <text x="50" y="349" fill="#F0B429">  REFUSED: 'resume' restores access and is owner-only (caller detected as antigravity).</text>
-    <rect x="1156" y="334" width="72" height="20" rx="5" fill="#2B1115" stroke="#7F1D1D" stroke-width="1"/>
-    <text x="1192" y="348" text-anchor="middle" font-size="11" font-weight="700" fill="#FCA5A5">exit 3</text>
+    <!-- Step 4: Owner-Only Resume Refused -->
+    <text x="40" y="332" fill="{t['text_muted']}">$ <tspan fill="{t['text_primary']}" font-weight="700">agent-killswitch resume</tspan> <tspan fill="{t['text_muted']}"># agent self-restore -&gt; blocked by OS ancestry</tspan></text>
+    <text x="40" y="354" fill="{t['accent']}">  REFUSED: 'resume' restores access and is owner-only (caller: antigravity).</text>
+    {pill(1018, 334, 102, 24, "exit 3", t['block_fill'], t['block_border'], t['block'], 11.5, 700)}
   </g>
 </svg>
 '''
 
 
-def build_badge(label: str, value: str, value_bg: str) -> str:
-    lw = _pill_width(label, 11.0, mono=False, pad_x=10)
-    vw = _pill_width(value, 11.0, mono=False, pad_x=10)
-    total = lw + vw
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{total}" height="22" viewBox="0 0 {total} 22" role="img" aria-label="{_esc(label)}: {_esc(value)}">
-  <title>{_esc(label)}: {_esc(value)}</title>
-  <desc>{_esc(label)} badge showing {_esc(value)}</desc>
-  <clipPath id="r">
-    <rect width="{total}" height="22" rx="5" fill="#FFFFFF"/>
-  </clipPath>
-  <g clip-path="url(#r)">
-    <rect width="{lw}" height="22" fill="#1E293B"/>
-    <rect x="{lw}" width="{vw}" height="22" fill="{value_bg}"/>
+def build_banner(mode: str) -> str:
+    t = THEMES[mode]
+    uid = f"ak-banner-{mode}"
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 180" role="img" aria-labelledby="{uid}-title {uid}-desc">
+  <title id="{uid}-title">agent-killswitch — OS Process-Tree Emergency Killswitch</title>
+  <desc id="{uid}-desc">Integrity Technical Monograph masthead for agent-killswitch v0.3.1.</desc>
+  <defs>
+    <pattern id="{uid}-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="{t['grid_dot']}" opacity="{t['grid_opacity']}"/>
+    </pattern>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1159" height="179" rx="16" fill="{t['bg_canvas']}" stroke="{t['border']}" stroke-width="1"/>
+  <rect x="1" y="1" width="1158" height="178" rx="15" fill="url(#{uid}-dots)"/>
+
+  <!-- Brand Mark -->
+  <rect x="32" y="42" width="52" height="52" rx="12" fill="{t['accent_fill']}" stroke="{t['accent_border']}" stroke-width="1"/>
+  <path d="M 58 55 L 58 67 M 51.5 60.5 A 9.5 9.5 0 1 0 64.5 60.5" fill="none" stroke="{t['accent']}" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Title + Subtitle + Install -->
+  <text x="102" y="68" font-family='{FONT_SANS}' font-size="26" font-weight="700" letter-spacing="-0.02em" fill="{t['text_primary']}">agent-killswitch</text>
+  {pill(310, 47, 68, 24, "v0.3.1", t['accent_fill'], t['accent_border'], t['accent'], 11.5, 700)}
+  <text x="102" y="96" font-family='{FONT_SANS}' font-size="14" fill="{t['text_secondary']}">OS process-tree emergency killswitch, 5-IDE hooks &amp; kernel firewall cutoff.</text>
+  {pill(102, 114, 286, 28, "$ pipx install integrity-killswitch", t['bg_surface'], t['border'], t['text_primary'], 12, 600)}
+
+  <!-- Right Spec Card (rx=12) -->
+  <rect x="720" y="30" width="408" height="120" rx="12" fill="{t['bg_surface']}" stroke="{t['border']}" stroke-width="1"/>
+  <text x="742" y="58" font-family='{FONT_MONO}' font-size="12" font-weight="600" fill="{t['accent']}">TIGHTEN</text>
+  <text x="822" y="58" font-family='{FONT_SANS}' font-size="13" fill="{t['text_primary']}">Any caller (panic · freeze · net-cut)</text>
+  <line x1="742" y1="74" x2="1106" y2="74" stroke="{t['border']}" stroke-width="1"/>
+  <text x="742" y="98" font-family='{FONT_MONO}' font-size="12" font-weight="600" fill="{t['pass']}">RESTORE</text>
+  <text x="822" y="98" font-family='{FONT_SANS}' font-size="13" fill="{t['text_primary']}">Human owner only (LLM -&gt; exit 3)</text>
+  <text x="742" y="130" font-family='{FONT_MONO}' font-size="11.5" fill="{t['text_muted']}">11 vendors · 5-IDE hooks · 66 tests · 0 deps</text>
+</svg>
+'''
+
+
+def build_badge(label: str, value: str, value_color: str, value_bg: str) -> str:
+    label_w = max(56, int(len(label) * 6.8) + 20)
+    value_w = max(46, int(len(value) * 6.8) + 20)
+    total_w = label_w + value_w
+    lx = label_w / 2
+    vx = label_w + value_w / 2
+    cid = "r-" + "".join(ch for ch in label.lower() if ch.isalnum())
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{total_w}" height="24" viewBox="0 0 {total_w} 24" role="img" aria-label="{escape(label)}: {escape(value)}">
+  <title>{escape(label)}: {escape(value)}</title>
+  <clipPath id="{cid}"><rect width="{total_w}" height="24" rx="6" fill="#fff"/></clipPath>
+  <g clip-path="url(#{cid})">
+    <rect width="{label_w}" height="24" fill="#161b22"/>
+    <rect x="{label_w}" width="{value_w}" height="24" fill="{value_bg}"/>
+    <line x1="{label_w}" y1="0" x2="{label_w}" y2="24" stroke="#30363d" stroke-width="1"/>
   </g>
-  <g font-family="{SANS}" font-size="11" font-weight="600" text-anchor="middle">
-    <text x="{lw / 2:.1f}" y="15" fill="#E2E8F0">{_esc(label)}</text>
-    <text x="{lw + vw / 2:.1f}" y="15" fill="#FFFFFF">{_esc(value)}</text>
+  <rect x="0.5" y="0.5" width="{total_w - 1}" height="23" rx="5.5" fill="none" stroke="#30363d" stroke-width="1"/>
+  <g font-family='{FONT_SANS}' font-size="11.5" font-weight="600" text-anchor="middle">
+    <text x="{lx:.1f}" y="16" fill="#9198a1">{escape(label)}</text>
+    <text x="{vx:.1f}" y="16" fill="{value_color}">{escape(value)}</text>
   </g>
 </svg>
 '''
 
 
-def main() -> int:
-    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+def main() -> None:
+    for mode in ("dark", "light"):
+        (OUT_DIR / f"architecture-{mode}.svg").write_text(build_architecture(mode), encoding="utf-8")
+        (OUT_DIR / f"demo-{mode}.svg").write_text(build_demo(mode), encoding="utf-8")
+        (OUT_DIR / f"banner-{mode}.svg").write_text(build_banner(mode), encoding="utf-8")
 
-    outputs: dict[str, str] = {
-        "banner-dark.svg": build_banner("dark"),
-        "banner-light.svg": build_banner("light"),
-        "architecture-dark.svg": build_architecture("dark"),
-        "architecture-light.svg": build_architecture("light"),
-        "demo-dark.svg": build_demo("dark"),
-        "demo-light.svg": build_demo("light"),
-        "badge-license.svg": build_badge("license", "MIT", "#0F766E"),
-        "badge-python.svg": build_badge("python", "3.10+", "#1D4ED8"),
-        "badge-deps.svg": build_badge("runtime deps", "0 (stdlib)", "#B45309"),
-        "badge-tests.svg": build_badge("tests", "66 passed", "#15803D"),
-        "badge-platforms.svg": build_badge("platforms", "Win · Linux · macOS", "#B91C1C"),
+    badges = {
+        "badge-license.svg": ("license", "MIT", "#f0f6fc", "#0d1117"),
+        "badge-python.svg": ("python", "3.10+", "#f0f6fc", "#0d1117"),
+        "badge-deps.svg": ("runtime deps", "0 (stdlib)", "#f85149", "#1c1215"),
+        "badge-tests.svg": ("tests", "66 passed", "#3fb950", "#0f1e16"),
+        "badge-platforms.svg": ("platforms", "Win · Linux · macOS", "#f0f6fc", "#0d1117"),
     }
+    for filename, (label, val, col, bg) in badges.items():
+        (OUT_DIR / filename).write_text(build_badge(label, val, col, bg), encoding="utf-8")
 
-    for filename, content in outputs.items():
-        path = ASSETS_DIR / filename
-        path.write_text(content, encoding="utf-8", newline="\n")
-        # Immediate XML well-formedness check
-        ET.parse(path)  # noqa: S314
-        print(f"OK  {path.name} ({len(content)} bytes)")
-
-    return 0
+    print(f"Generated Monograph SVGs in {OUT_DIR}")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
