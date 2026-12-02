@@ -39,3 +39,53 @@ jobs:
 
       - name: Publish to PyPI via Trusted Publishing (OIDC)
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-mcp-registry:
+    name: Publish to Official MCP Registry (OIDC)
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Wait for PyPI metadata with mcp-name marker
+        run: |
+          python3 - <<'PY'
+          import json, sys, time, urllib.request
+          sj = json.load(open("server.json", encoding="utf-8"))
+          pkg = sj["packages"][0]["identifier"]
+          ver = sj["packages"][0]["version"]
+          url = f"https://pypi.org/pypi/{pkg}/{ver}/json"
+          marker = f"mcp-name: {sj['name']}"
+          for attempt in range(1, 25):
+              try:
+                  with urllib.request.urlopen(url, timeout=10) as r:
+                      data = json.loads(r.read().decode("utf-8"))
+                  desc = data.get("info", {}).get("description", "")
+                  if marker in desc:
+                      print(f"PyPI {url} ready with marker on attempt {attempt}")
+                      sys.exit(0)
+                  print(f"Attempt {attempt}: version found but marker missing")
+              except Exception as e:
+                  print(f"Attempt {attempt}: waiting for PyPI ({e})")
+              time.sleep(5)
+          sys.exit("Timed out waiting for PyPI JSON API")
+          PY
+
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar -xz mcp-publisher
+          chmod +x ./mcp-publisher
+          ./mcp-publisher --version
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate server.json
+
+      - name: Login to Official MCP Registry via GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish to Official MCP Registry
+        run: ./mcp-publisher publish server.json

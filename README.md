@@ -395,3 +395,5 @@ python docs/assets/build_assets.py
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+<!-- mcp-name: io.github.BlackBadHope/agent-killswitch -->

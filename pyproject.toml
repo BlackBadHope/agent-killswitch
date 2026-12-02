@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "integrity-killswitch"
-version = "0.3.1"
+version = "0.3.2"
 description = "OS process-tree killswitch, 1-command hook auto-installer, Cloud PANIC sync, and OS network/ACL/freeze cutoff for autonomous AI coding agents."
 readme = "README.md"
 license = {text = "MIT"}
