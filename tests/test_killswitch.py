@@ -199,6 +199,7 @@ class PolicyAndAdminTests(BaseTestCase):
 
     def test_evaluation_matrix(self) -> None:
         self.as_actor("owner")
+        core.load_state(self.state, allow_init=True)
 
         def ok(vendor: str, action: str = "ssh") -> bool:
             return core.is_allowed(vendor=vendor, action=action, state_file=self.state)[0]
@@ -271,6 +272,7 @@ class PolicyAndAdminTests(BaseTestCase):
 
     def test_vendor_name_validation_and_spoofing_blocked(self) -> None:
         self.as_actor("owner")
+        core.load_state(self.state, allow_init=True)
         self.assertEqual(core.cmd_set_vendor(self.ns(vendor="x; rm -rf /"), False), 2)
 
         # Disable claude & antigravity while leaving codex enabled
@@ -298,9 +300,73 @@ class PolicyAndAdminTests(BaseTestCase):
         self.assertEqual(core.main(["check", "--vendor", "codex"]), core.EXIT_ALLOWED)
 
     def test_cline_detected_caller_allowed_out_of_the_box(self) -> None:
+        core.load_state(self.state, allow_init=True)
         self.as_actor("cline")
         allowed, reason = core.is_allowed(action="ssh", state_file=self.state)
         self.assertTrue(allowed, reason)
+
+    def test_missing_state_fails_closed_until_owner_init_or_resume(self) -> None:
+        self.assertFalse(self.state.exists())
+        self.as_actor("claude")
+        # load_state(allow_init=False) fails CLOSED without creating state.json
+        st = core.load_state(self.state, allow_init=False)
+        self.assertTrue(st["master_panic"])
+        self.assertEqual(st["updated_by"], "state-missing")
+        self.assertFalse(self.state.exists())
+
+        # check fails CLOSED when state file is missing
+        allowed, reason = core.is_allowed(action="ssh", state_file=self.state)
+        self.assertFalse(allowed)
+        self.assertIn("MASTER PANIC", reason)
+        self.assertEqual(core.main(["check"]), core.EXIT_REFUSED)
+
+        # LLM cannot initialize or resume
+        self.assertEqual(core.main(["init"]), core.EXIT_REFUSED)
+        self.assertEqual(core.main(["resume"]), core.EXIT_REFUSED)
+        self.assertFalse(self.state.exists())
+
+        # Owner CAN initialize via `init`, after which claude is allowed
+        self.as_actor("owner")
+        self.assertEqual(core.main(["init"]), 0)
+        self.assertTrue(self.state.exists())
+        self.as_actor("claude")
+        self.assertTrue(core.is_allowed(action="ssh", state_file=self.state)[0])
+
+        # Deleting state.json again fails CLOSED until owner runs `resume`
+        self.state.unlink()
+        self.assertFalse(core.is_allowed(action="ssh", state_file=self.state)[0])
+        self.as_actor("owner")
+        self.assertEqual(core.main(["resume"]), 0)
+        self.as_actor("claude")
+        self.assertTrue(core.is_allowed(action="ssh", state_file=self.state)[0])
+
+    def test_audit_text_sanitization_strips_controls_and_xss(self) -> None:
+        dirty = "alert\r\n<script>evil()</script>\x00\x1b[31m" + ("A" * 500)
+        cleaned = core._sanitize_audit_text(dirty, max_len=120)
+        self.assertNotIn("\r", cleaned)
+        self.assertNotIn("\n", cleaned)
+        self.assertNotIn("<", cleaned)
+        self.assertNotIn(">", cleaned)
+        self.assertNotIn("\x00", cleaned)
+        self.assertLessEqual(len(cleaned), 120)
+
+        core.log_audit_event("bad\n<act>", {"reason": dirty, "ancestors": ["a\nb", "<evil>"]}, path=self.log)
+        raw_lines = self.log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(raw_lines), 1)
+        rec = json.loads(raw_lines[0])
+        self.assertNotIn("<", rec["action"])
+        self.assertNotIn("\n", rec["action"])
+        self.assertNotIn("<", rec["reason"])
+        self.assertEqual(rec["ancestors"], ["ab", "evil"])
+
+    def test_state_lock_recovers_stale_lockfile(self) -> None:
+        lock_file = self.state.with_name(f"{self.state.name}.lock")
+        lock_file.write_text("999999:0.0", encoding="ascii")
+        stale_ts = 1_000_000.0
+        os.utime(lock_file, (stale_ts, stale_ts))
+        with core.state_lock(self.state, timeout=1.0, stale_after=30.0):
+            self.assertTrue(lock_file.exists())
+        self.assertFalse(lock_file.exists())
 
     def test_tmp_cleaned_on_replace_failure(self) -> None:
         from unittest import mock

@@ -89,7 +89,7 @@ class CloudSyncTests(unittest.TestCase):
                 [
                     "cloud-sync",
                     "--cloud-url",
-                    "https://integrity.subnet.zp.ua",
+                    "https://integrityharness.dev",
                     "--license-key",
                     "IHA-secret-test-key",
                     "--json",
@@ -99,7 +99,7 @@ class CloudSyncTests(unittest.TestCase):
         payload = json.loads(out)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["latched_local_panic"])
-        self.assertEqual(calls[0][0], "https://integrity.subnet.zp.ua")
+        self.assertEqual(calls[0][0], "https://integrityharness.dev")
         self.assertEqual(calls[0][1], "IHA-secret-test-key")
         self.assertEqual(calls[0][2], cloud.DEFAULT_CLOUD_TIMEOUT)
 
@@ -121,6 +121,7 @@ class CloudSyncTests(unittest.TestCase):
 
     def test_cloud_disabled_vendors_and_scopes_cached_with_ttl_and_offline_fallback(self) -> None:
         self.as_actor("claude")
+        core.load_state(self.state, allow_init=True)
         fetch_count = 0
 
         def fetcher_ok(url: str, key: str, timeout: float) -> dict:
@@ -138,7 +139,7 @@ class CloudSyncTests(unittest.TestCase):
                 },
             }
 
-        os.environ["INTEGRITY_CLOUD_URL"] = "https://integrity.subnet.zp.ua"
+        os.environ["INTEGRITY_CLOUD_URL"] = "https://integrityharness.dev"
         os.environ["INTEGRITY_LICENSE_KEY"] = "IHA-key-ttl"
         os.environ["INTEGRITY_CLOUD_TTL"] = "60"
 
@@ -234,9 +235,9 @@ class CloudSyncTests(unittest.TestCase):
             return _FakeResp()
 
         with mock.patch.object(cloud.urllib.request, "urlopen", side_effect=fake_urlopen):
-            res = cloud.default_cloud_fetcher("https://integrity.subnet.zp.ua/", "IHA-abc")
+            res = cloud.default_cloud_fetcher("https://integrityharness.dev/", "IHA-abc")
         self.assertTrue(res["ok"])
-        self.assertEqual(captured["url"], "https://integrity.subnet.zp.ua/api/v1/killswitch/state")
+        self.assertEqual(captured["url"], "https://integrityharness.dev/api/v1/killswitch/state")
         self.assertEqual(captured["auth"], "Bearer IHA-abc")
         self.assertEqual(captured["ua"], "integrity-harness-cli/1.2")
         self.assertEqual(captured["timeout"], 3.0)
@@ -258,6 +259,34 @@ class CloudSyncTests(unittest.TestCase):
         self.assertEqual(cloud.resolve_cloud_url(), "https://base.example.test")
         os.environ["INTEGRITY_CLOUD_URL"] = "https://cloud.example.test/"
         self.assertEqual(cloud.resolve_cloud_url(), "https://cloud.example.test")
+
+    def test_https_only_enforced_for_bearer_cloud_urls(self) -> None:
+        # Plaintext remote http:// is ALWAYS rejected (even with allow_insecure_local=True)
+        with self.assertRaises(ValueError):
+            cloud.resolve_cloud_url("http://evil.example.com")
+        with self.assertRaises(ValueError):
+            cloud.resolve_cloud_url("http://evil.example.com", allow_insecure_local=True)
+        with self.assertRaises(ValueError):
+            cloud.default_cloud_fetcher("http://evil.example.com", "IHA-secret", allow_insecure_local=True)
+
+        # Plaintext loopback http:// is rejected by default
+        for local_url in ("http://127.0.0.1:8787", "http://localhost:8787", "http://[::1]:8787"):
+            with self.assertRaises(ValueError):
+                cloud.resolve_cloud_url(local_url)
+            # Allowed ONLY with explicit opt-in
+            self.assertEqual(
+                cloud.resolve_cloud_url(local_url, allow_insecure_local=True),
+                local_url,
+            )
+
+        # Opt-in via env var also works strictly for loopback
+        os.environ["AGENT_KILLSWITCH_ALLOW_INSECURE_LOCAL"] = "1"
+        try:
+            self.assertEqual(cloud.resolve_cloud_url("http://127.0.0.1:8787"), "http://127.0.0.1:8787")
+            with self.assertRaises(ValueError):
+                cloud.resolve_cloud_url("http://remote.example.com")
+        finally:
+            os.environ.pop("AGENT_KILLSWITCH_ALLOW_INSECURE_LOCAL", None)
 
     def test_wall_clock_deadline_stops_slow_trickle_dos(self) -> None:
         import threading
@@ -292,7 +321,12 @@ class CloudSyncTests(unittest.TestCase):
         try:
             t0 = time.monotonic()
             with self.assertRaises(TimeoutError):
-                cloud.default_cloud_fetcher(f"http://127.0.0.1:{port}", "IHA-trickle", timeout=0.35)
+                cloud.default_cloud_fetcher(
+                    f"http://127.0.0.1:{port}",
+                    "IHA-trickle",
+                    timeout=0.35,
+                    allow_insecure_local=True,
+                )
             elapsed = time.monotonic() - t0
             self.assertLess(elapsed, 1.2, f"Slow trickle exceeded wall-clock deadline: {elapsed:.2f}s")
         finally:
@@ -347,6 +381,7 @@ class CloudSyncTests(unittest.TestCase):
 
     def test_corrupt_cloud_cache_warns_and_fails_closed(self) -> None:
         self.as_actor("claude")
+        core.load_state(self.state, allow_init=True)
         cache_path = cloud.cloud_cache_path(self.state)
         cache_path.write_text("{corrupt-cloud-json", encoding="utf-8")
 

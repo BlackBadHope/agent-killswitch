@@ -207,7 +207,7 @@ class MCPServer:
                 is_error=True,
             )
         path = core.state_path(self.state_override)
-        state = core.load_state(path, create_if_missing=False)
+        state = core.load_state(path, allow_init=False)
         caller = ancestry.detect_vendor()
         ancestors = ancestry.get_process_ancestor_names()
         vendors = state.get("vendors", {})
@@ -259,7 +259,7 @@ class MCPServer:
                 target=target,
                 state_file=path,
             )
-            state = core.load_state(path, create_if_missing=False)
+            state = core.load_state(path, allow_init=False)
             master_panic = bool(state.get("master_panic", False))
         except (OSError, ValueError, RuntimeError) as exc:
             effective_vendor = ancestry.detect_vendor()
@@ -291,7 +291,7 @@ class MCPServer:
                 {"ok": False, "error": "killswitch_panic requires a non-empty string 'reason'"},
                 is_error=True,
             )
-        reason = reason_raw.strip()
+        reason = core._sanitize_audit_text(reason_raw.strip())
         path = core.state_path(self.state_override)
         actor = ancestry.detect_vendor()
 
@@ -299,7 +299,7 @@ class MCPServer:
             state["master_panic"] = True
             state["note"] = reason
 
-        core.mutate_state(path, _apply_panic, actor=f"{actor}-mcp-panic")
+        core.mutate_state(path, _apply_panic, actor=f"{actor}-mcp-panic", allow_init=True)
         core.log_audit_event("panic_triggered", {"reason": reason, "actor": actor, "via": "mcp"})
         return _tool_result(
             {

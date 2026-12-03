@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from agent_killswitch import __version__, ancestry, mcp_server
+from agent_killswitch import __version__, ancestry, core, mcp_server
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -121,7 +121,8 @@ class MCPServerUnitTests(unittest.TestCase):
         payload, is_error = _parse_tool_payload(resp)
         self.assertFalse(is_error)
         self.assertFalse(self.state.exists(), "killswitch_status must be zero-write")
-        self.assertFalse(payload["master_panic"])
+        self.assertTrue(payload["master_panic"], "missing state must fail closed")
+        self.assertEqual(payload["updated_by"], "state-missing")
         self.assertEqual(payload["disabled_vendors"], [])
         self.assertEqual(payload["disabled_scopes"], [])
         self.assertEqual(payload["state_path"], str(self.state))
@@ -129,6 +130,7 @@ class MCPServerUnitTests(unittest.TestCase):
         self.assertEqual(payload["ancestors"], ["python", "claude"])
 
     def test_check_panic_and_block_flow(self) -> None:
+        core.load_state(self.state, allow_init=True)
         check_before = self._call(
             "tools/call",
             {"name": "killswitch_check", "arguments": {"vendor": "claude", "action": "deploy"}},
@@ -169,6 +171,7 @@ class MCPServerUnitTests(unittest.TestCase):
         self.assertTrue(status_data["master_panic"])
 
     def test_vendor_off_and_scope_off(self) -> None:
+        core.load_state(self.state, allow_init=True)
         scope_resp = self._call(
             "tools/call",
             {"name": "killswitch_scope_off", "arguments": {"scope": "deploy", "reason": "freeze deploys"}},
@@ -357,6 +360,7 @@ class MCPServerSubprocessTests(unittest.TestCase):
             with self.subTest(cmd=cmd), tempfile.TemporaryDirectory() as tmpdir:
                 state_path = Path(tmpdir) / "state.json"
                 log_path = Path(tmpdir) / "audit.jsonl"
+                core.load_state(state_path, allow_init=True)
                 responses = self._run_session(cmd, state_path, log_path)
                 by_id = {r["id"]: r for r in responses}
 

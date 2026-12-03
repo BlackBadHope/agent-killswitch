@@ -3,7 +3,7 @@
   "name": "io.github.BlackBadHope/agent-killswitch",
   "title": "Agent Killswitch (Tighten-Only MCP Server)",
   "description": "Tighten-only OS process-tree killswitch MCP server for AI coding agents (zero deps, stdlib).",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "websiteUrl": "https://github.com/BlackBadHope/agent-killswitch",
   "repository": {
     "url": "https://github.com/BlackBadHope/agent-killswitch",
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "integrity-killswitch",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "runtimeHint": "python",
       "runtimeArguments": [
         {

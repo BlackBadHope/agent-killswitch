@@ -392,8 +392,10 @@ python docs/assets/build_assets.py
 | [BlackBadHope/neon-studio](https://github.com/BlackBadHope/neon-studio) | Multi-stage CAS patch rail and autonomous QA/review workstation | TypeScript / Node / Python |
 | [BlackBadHope/integrity-landing](https://github.com/BlackBadHope/integrity-landing) | Integrity Cloud Control Plane portal, documentation, and fleet dashboard (`integrityharness.dev`) | Cloudflare Pages / Workers |
 
-## License
+## License & Disclaimer
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [`LICENSE`](LICENSE). Security policy and responsible disclosure: [`SECURITY.md`](SECURITY.md).
+
+> **Independent Open-Source Project:** `agent-killswitch` (`integrity-killswitch`) is an independent open-source project maintained by BlackBadHope and is not affiliated with, endorsed by, or sponsored by Anthropic, OpenAI, Cursor, Google, GitHub, xAI, or any other AI/IDE vendor referenced for compatibility.
 
 <!-- mcp-name: io.github.BlackBadHope/agent-killswitch -->

@@ -13,6 +13,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -38,7 +39,47 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def resolve_cloud_url(cloud_url: str | None = None, *, default_if_empty: bool = False) -> str | None:
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _allow_insecure_local_flag(allow_insecure_local: bool | None) -> bool:
+    if allow_insecure_local is not None:
+        return bool(allow_insecure_local)
+    raw = (os.environ.get("AGENT_KILLSWITCH_ALLOW_INSECURE_LOCAL") or "").strip().lower()
+    return raw in ("1", "true", "yes")
+
+
+def _validate_cloud_base_url(url: str, *, allow_insecure_local: bool | None = None) -> str:
+    """Enforces HTTPS-only cloud base URLs to protect Bearer tokens.
+
+    Plaintext ``http://`` is rejected unless the target host is explicit loopback
+    (``127.0.0.1``, ``localhost``, ``[::1]``) AND ``allow_insecure_local=True``
+    (or ``AGENT_KILLSWITCH_ALLOW_INSECURE_LOCAL=1``) is explicitly opted in.
+    """
+    clean = url.strip().rstrip("/")
+    parsed = urllib.parse.urlsplit(clean)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("https", "http"):
+        raise ValueError("Cloud URL must start with https://")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError("Cloud URL must include a valid hostname")
+    if scheme == "https":
+        return clean
+    if host in _LOOPBACK_HOSTS and _allow_insecure_local_flag(allow_insecure_local):
+        return clean
+    raise ValueError(
+        "Cloud URL must use https:// to protect Bearer tokens "
+        "(plaintext http:// is rejected; loopback requires allow_insecure_local=True)"
+    )
+
+
+def resolve_cloud_url(
+    cloud_url: str | None = None,
+    *,
+    default_if_empty: bool = False,
+    allow_insecure_local: bool | None = None,
+) -> str | None:
     """Resolves cloud base URL from CLI argument, `INTEGRITY_CLOUD_URL`, or `INTEGRITY_BASE_URL`."""
     raw = (
         cloud_url
@@ -48,10 +89,7 @@ def resolve_cloud_url(cloud_url: str | None = None, *, default_if_empty: bool = 
     ).strip()
     if not raw:
         return DEFAULT_CLOUD_URL if default_if_empty else None
-    clean = raw.rstrip("/")
-    if not (clean.startswith("https://") or clean.startswith("http://")):
-        raise ValueError("Cloud URL must start with https:// or http://")
-    return clean
+    return _validate_cloud_base_url(raw, allow_insecure_local=allow_insecure_local)
 
 
 def resolve_license_key(license_key: str | None = None) -> str | None:
@@ -222,15 +260,17 @@ def default_cloud_fetcher(
     cloud_url: str,
     license_key: str,
     timeout: float = DEFAULT_CLOUD_TIMEOUT,
+    *,
+    allow_insecure_local: bool | None = None,
 ) -> dict[str, Any]:
     """Fetches `GET <cloud_url>/api/v1/killswitch/state` using stdlib `urllib.request`.
 
-    Enforces a strict total wall-clock deadline across connection + chunk reads
+    Enforces HTTPS-only transport (except explicit loopback with `allow_insecure_local=True`)
+    and a strict total wall-clock deadline across connection + chunk reads
     so slow-trickle responses cannot stall hook hot paths.
     """
-    endpoint = f"{cloud_url.rstrip('/')}/api/v1/killswitch/state"
-    if not (endpoint.startswith("https://") or endpoint.startswith("http://")):
-        raise ValueError("Cloud endpoint must use http:// or https://")
+    validated_base = _validate_cloud_base_url(cloud_url, allow_insecure_local=allow_insecure_local)
+    endpoint = f"{validated_base}/api/v1/killswitch/state"
     total_timeout = max(0.01, float(timeout))
     deadline = time.monotonic() + total_timeout
     req = urllib.request.Request(  # noqa: S310
@@ -300,7 +340,7 @@ def _latch_local_panic(state_file: Path, reason: str) -> bool:
         return False
 
     try:
-        core.mutate_state(state_file, _apply_latch, actor="cloud-sync")
+        core.mutate_state(state_file, _apply_latch, actor="cloud-sync", allow_init=True)
         if changed:
             core.log_audit_event(
                 "cloud_panic_latched",

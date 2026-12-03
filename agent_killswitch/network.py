@@ -51,7 +51,6 @@ DEFAULT_LLM_HOSTS: tuple[str, ...] = (
 ALWAYS_ALLOW_HOSTS: tuple[str, ...] = (
     "integrityharness.dev",
     "www.integrityharness.dev",
-    "integrity.subnet.zp.ua",
     "localhost",
 )
 

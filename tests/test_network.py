@@ -29,7 +29,7 @@ MOCK_DNS: dict[str, list[str]] = {
     "api.x.ai": ["104.18.30.15"],
     "api.mistral.ai": ["104.18.31.16"],
     "api.deepseek.com": ["104.18.32.17"],
-    "integrity.subnet.zp.ua": ["198.51.100.77", "2001:db8::77"],
+    "integrityharness.dev": ["198.51.100.77", "2001:db8::77"],
     "custom.llm.example": ["203.0.113.55", "127.0.0.1", "::1", "198.51.100.77"],
     "allow.corp.example": ["198.51.100.99"],
     "localhost": ["127.0.0.1", "::1"],
@@ -75,7 +75,7 @@ class NetworkCutoffTests(unittest.TestCase):
     def test_anti_lockout_strips_loopback_control_plane_and_allow_host(self) -> None:
         endpoints_file = self.dir / "endpoints.txt"
         endpoints_file.write_text(
-            "# custom endpoints\ncustom.llm.example\nintegrity.subnet.zp.ua\nallow.corp.example\n127.0.0.1\n",
+            "# custom endpoints\ncustom.llm.example\nintegrityharness.dev\nallow.corp.example\n127.0.0.1\n",
             encoding="utf-8",
         )
         resolved = network.resolve_endpoint_sets(
@@ -84,9 +84,9 @@ class NetworkCutoffTests(unittest.TestCase):
             resolver=fake_resolver,
         )
         # Control plane & allow-host must NEVER be in blocked_hosts or blocked IPs
-        self.assertNotIn("integrity.subnet.zp.ua", resolved["blocked_hosts"])
+        self.assertNotIn("integrityharness.dev", resolved["blocked_hosts"])
         self.assertNotIn("allow.corp.example", resolved["blocked_hosts"])
-        self.assertIn("integrity.subnet.zp.ua", resolved["allowed_hosts"])
+        self.assertIn("integrityharness.dev", resolved["allowed_hosts"])
         self.assertIn("allow.corp.example", resolved["allowed_hosts"])
         self.assertNotIn("127.0.0.1", resolved["blocked_ipv4"])
         self.assertNotIn("::1", resolved["blocked_ipv6"])
