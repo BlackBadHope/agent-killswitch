@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import ancestry, cloud, hooks, network
+from . import ancestry, breakglass, cloud, hooks, network
 
 SCHEMA = "agent-killswitch/v1"
 EXIT_ALLOWED = 0
@@ -127,6 +127,7 @@ def init_state() -> dict[str, Any]:
         "note": "Initial baseline killswitch configuration",
         "vendors": json.loads(json.dumps(DEFAULT_VENDORS)),
         "scopes": json.loads(json.dumps(DEFAULT_SCOPES)),
+        "breakglass": breakglass.default_section(),
     }
 
 
@@ -291,6 +292,7 @@ def _load_state_unlocked(
         for vendor, meta in DEFAULT_VENDORS.items():
             data["vendors"].setdefault(vendor, dict(meta))
         data.setdefault("scopes", dict(DEFAULT_SCOPES))
+        breakglass.normalize(data)
         return data
     except (OSError, ValueError, TypeError) as exc:
         print(f"agent-killswitch: error reading state from {path}: {exc}; failing CLOSED", file=sys.stderr)
@@ -452,7 +454,16 @@ def is_allowed(
 
     vendors = state.get("vendors", {})
     vendor_info = vendors.get(detected)
-    if not vendor_info or not vendor_info.get("enabled", True):
+    bg_ok, bg_reason = breakglass.evaluate(state, detected, action)
+    vendor_off = not vendor_info or not vendor_info.get("enabled", True)
+    scope_off = action in state.get("scopes", {}) and not state["scopes"][action]
+    if bg_ok and (vendor_off or scope_off):
+        log_audit_event(
+            "breakglass_allow",
+            {"vendor": detected, "requested_action": action, "target": target, "reason": bg_reason},
+        )
+        return True, f"BREAK-GLASS allowed for {detected} ({bg_reason})"
+    if vendor_off:
         v_reason = vendor_info.get("reason", "Vendor switch turned off") if vendor_info else "Vendor not registered"
         reason = f"KILLSWITCH OFF: access for vendor '{detected}' is disabled ({v_reason})"
         log_audit_event("block", {"vendor": detected, "action": action, "target": target, "reason": reason})
@@ -476,6 +487,100 @@ def check_or_refuse(
     allowed, reason = is_allowed(action=action, target=target, state_file=state_file)
     if not allowed:
         raise KillswitchRefusedError(reason)
+
+
+# --------------------------------------------------------------------------- Break-Glass CLI
+
+
+def cmd_breakglass(args: argparse.Namespace) -> int:
+    """Vendor-agnostic Break-Glass. Opening/granting is owner-only; closing is open to all."""
+    sub = args.bg_cmd
+    path = state_path(_effective_state(args))
+    if sub == "status":
+        state = load_state(path, allow_init=False)
+        summary = breakglass.summarize(state)
+        if getattr(args, "json", False):
+            print(json.dumps(summary, indent=2))
+            return 0
+        print(f"  Break-Glass: {'ENABLED' if summary['enabled'] else 'OFF (default)'}"
+              f" (max TTL {summary['max_ttl_min']} min)")
+        if summary["master_panic"]:
+            print("  MASTER PANIC ACTIVE: all grants are overridden")
+        for v, g in summary["grants"].items():
+            print(f"    - {v:<14} {g.get('status')}  until {g.get('expires_at')}  {g.get('reason', '')}")
+        if not summary["grants"]:
+            print("    (no grants)")
+        return 0
+
+    opening = sub in ("on", "grant")
+    actor = admin_actor(f"breakglass {sub}", owner_only=opening)
+    if actor is None:
+        return EXIT_REFUSED
+    out: dict[str, Any] = {}
+
+    if sub == "grant":
+        vendor = args.vendor.lower().strip()
+        if not VENDOR_NAME_RE.fullmatch(vendor):
+            print(f"agent-killswitch: invalid vendor name {vendor!r}", file=sys.stderr)
+            return 2
+        reason = _sanitize_audit_text(args.reason or "")
+        if not reason:
+            print("agent-killswitch: --reason is required for a break-glass grant", file=sys.stderr)
+            return 2
+        scopes = [s.strip() for s in (args.scope or []) if s.strip()]
+
+        def _apply(state: dict[str, Any]) -> None:
+            sec = breakglass.normalize(state)
+            if not sec["enabled"]:
+                raise KillswitchRefusedError("break-glass is OFF; run: agent-killswitch breakglass on")
+            sec["grants"][vendor] = breakglass.make_grant(
+                sec, ttl_min=args.ttl, reason=reason, actor=actor, scopes=scopes
+            )
+            out.update(sec["grants"][vendor])
+
+        try:
+            mutate_state(path, _apply, actor=f"{actor}-cli")
+        except (KillswitchRefusedError, ValueError) as exc:
+            print(f"agent-killswitch: REFUSED: {exc}", file=sys.stderr)
+            return EXIT_REFUSED
+        log_audit_event(
+            "breakglass_grant",
+            {"vendor": vendor, "reason": reason, "actor": actor, "ttl_min": args.ttl,
+             "expires_at": out.get("expires_at"), "scopes": out.get("scopes")},
+        )
+        print(f"agent-killswitch: break-glass GRANTED to \x27{vendor}\x27 until {out.get('expires_at')}")
+        return 0
+
+    if sub == "revoke":
+        if not args.all and not args.vendor:
+            print("agent-killswitch: specify a vendor or --all", file=sys.stderr)
+            return 2
+        removed: list[str] = []
+
+        def _revoke(state: dict[str, Any]) -> None:
+            sec = breakglass.normalize(state)
+            targets = list(sec["grants"]) if args.all else [args.vendor.lower().strip()]
+            for t in targets:
+                if sec["grants"].pop(t, None) is not None:
+                    removed.append(t)
+
+        mutate_state(path, _revoke, actor=f"{actor}-cli")
+        log_audit_event("breakglass_revoke", {"vendors": removed, "all": bool(args.all), "actor": actor})
+        print(f"agent-killswitch: break-glass revoked: {', '.join(removed) or '(none)'}")
+        return 0
+
+    enabled = sub == "on"
+
+    def _toggle(state: dict[str, Any]) -> None:
+        sec = breakglass.normalize(state)
+        sec["enabled"] = enabled
+        if not enabled:
+            sec["grants"] = {}
+
+    mutate_state(path, _toggle, actor=f"{actor}-cli")
+    log_audit_event("breakglass_enable" if enabled else "breakglass_disable", {"actor": actor})
+    print(f"agent-killswitch: break-glass is now {'ENABLED' if enabled else 'OFF (all grants cleared)'}")
+    return 0
 
 
 # --------------------------------------------------------------------------- CLI commands
@@ -1307,6 +1412,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_th.add_argument("--dry-run", action="store_true", help="List matched agent processes without sending signals")
     p_th.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     p_th.set_defaults(func=cmd_thaw)
+
+    p_bg = sub.add_parser("breakglass", help="Vendor-agnostic time-bounded Break-Glass (OFF by default)")
+    bg_sub = p_bg.add_subparsers(dest="bg_cmd", required=True)
+    bg_on = bg_sub.add_parser("on", parents=[state_parent], help="Enable the Break-Glass feature (owner-only)")
+    bg_on.set_defaults(func=cmd_breakglass)
+    bg_off = bg_sub.add_parser("off", parents=[state_parent], help="Disable Break-Glass and clear all grants")
+    bg_off.set_defaults(func=cmd_breakglass)
+    bg_gr = bg_sub.add_parser("grant", parents=[state_parent], help="Grant one vendor temporary access (owner-only)")
+    bg_gr.add_argument("vendor")
+    bg_gr.add_argument("--ttl", type=int, required=True, help="Minutes (1..max_ttl_min, default max 120)")
+    bg_gr.add_argument("--reason", required=True)
+    bg_gr.add_argument("--scope", action="append", help="Narrow to an action scope (repeatable)")
+    bg_gr.set_defaults(func=cmd_breakglass)
+    bg_rv = bg_sub.add_parser("revoke", parents=[state_parent], help="Revoke a vendor grant or --all")
+    bg_rv.add_argument("vendor", nargs="?")
+    bg_rv.add_argument("--all", action="store_true")
+    bg_rv.set_defaults(func=cmd_breakglass)
+    bg_st = bg_sub.add_parser("status", parents=[state_parent], help="Show Break-Glass state")
+    bg_st.add_argument("--json", action="store_true")
+    bg_st.set_defaults(func=cmd_breakglass)
 
     p_hd = sub.add_parser("harden", help="Harden OS-level ACLs on state directory & state.json (read-only for agents)")
     p_hd.add_argument("--state", dest="sub_state", help="Override state JSON path to harden")

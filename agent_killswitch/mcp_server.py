@@ -45,6 +45,13 @@ FORBIDDEN_RESTORE_TOOLS: frozenset[str] = frozenset(
         "uninstall_hooks",
         "uninstall-hooks",
         "killswitch_uninstall_hooks",
+        "breakglass",
+        "break_glass",
+        "break-glass",
+        "breakglass_grant",
+        "breakglass_on",
+        "killswitch_breakglass",
+        "killswitch_breakglass_grant",
     }
 )
 
@@ -190,7 +197,10 @@ def _is_restore_attempt(tool_name: str) -> bool:
     norm = tool_name.strip().lower()
     if norm in FORBIDDEN_RESTORE_TOOLS:
         return True
-    restore_tokens = ("resume", "restore", "thaw", "uninstall", "_on", "-on", "enable")
+    restore_tokens = (
+        "resume", "restore", "thaw", "uninstall", "_on", "-on", "enable",
+        "breakglass", "break_glass", "break-glass",
+    )
     return any(tok in norm for tok in restore_tokens)
 
 

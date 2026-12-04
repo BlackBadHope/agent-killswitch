@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
 
-from . import ancestry, core
+from . import ancestry, breakglass, core
 
 HTML_DASHBOARD = """<!DOCTYPE html>
 <html lang="en">
@@ -124,6 +124,9 @@ HTML_DASHBOARD = """<!DOCTYPE html>
   <div class="sec-title">Per-Vendor Toggles</div>
   <div class="grid" id="vendorGrid"></div>
 
+  <div class="sec-title">Break-Glass (vendor-agnostic, OFF by default)</div>
+  <div class="panic-box" id="bgBox"></div>
+
   <div class="audit-box">
     <div class="sec-title">Recent Security Audit Events</div>
     <div class="log-list" id="auditList"></div>
@@ -171,6 +174,7 @@ HTML_DASHBOARD = """<!DOCTYPE html>
         btn.addEventListener("click", () => togglePanic(true));
       }
       panicAction.appendChild(btn);
+      renderBreakGlass();
 
       const grid = document.getElementById("vendorGrid");
       grid.textContent = "";
@@ -242,6 +246,47 @@ HTML_DASHBOARD = """<!DOCTYPE html>
         setNotice("Refused (" + res.status + "): " + (data.reason || "unauthorized"));
       }
       await loadStatus();
+    }
+
+    async function bgPost(body) {
+      await postAction("/api/breakglass", body);
+    }
+
+    function renderBreakGlass() {
+      const box = document.getElementById("bgBox");
+      const bg = currentState.breakglass || { enabled: false, grants: {}, max_ttl_min: 120 };
+      box.textContent = "";
+      const info = document.createElement("div");
+      info.textContent = (bg.enabled ? "ENABLED" : "OFF") + " - max TTL " + bg.max_ttl_min + " min" +
+        (currentState.master_panic ? " - OVERRIDDEN BY MASTER PANIC" : "");
+      box.appendChild(info);
+      const b = document.createElement("button");
+      b.className = "btn";
+      b.textContent = bg.enabled ? "Turn OFF (clears grants)" : "Turn ON";
+      b.addEventListener("click", () => bgPost({ op: bg.enabled ? "off" : "on" }));
+      box.appendChild(b);
+      Object.entries(bg.grants || {}).forEach(([v, g]) => {
+        const row = document.createElement("div");
+        row.textContent = v + " until " + g.expires_at + " (" + (g.reason || "") + ") ";
+        const r = document.createElement("button");
+        r.className = "btn";
+        r.textContent = "Revoke";
+        r.addEventListener("click", () => bgPost({ op: "revoke", vendor: v }));
+        row.appendChild(r);
+        box.appendChild(row);
+      });
+      if (bg.enabled) {
+        const g = document.createElement("button");
+        g.className = "btn";
+        g.textContent = "Grant vendor...";
+        g.addEventListener("click", () => {
+          const vendor = prompt("Vendor name:");
+          const ttl = parseInt(prompt("TTL minutes (max " + bg.max_ttl_min + "):", "30"), 10);
+          const reason = prompt("Reason:");
+          if (vendor && reason && ttl) bgPost({ op: "grant", vendor, ttl_min: ttl, reason });
+        });
+        box.appendChild(g);
+      }
     }
 
     async function toggleVendor(vendor, enabled) {
@@ -320,7 +365,7 @@ class KillswitchHTTPHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path not in ("/api/toggle", "/api/panic", "/api/resume"):
+        if parsed.path not in ("/api/toggle", "/api/panic", "/api/resume", "/api/breakglass"):
             self.send_response(404)
             self.end_headers()
             return
@@ -343,6 +388,9 @@ class KillswitchHTTPHandler(BaseHTTPRequestHandler):
             return
 
         actor, names = self._client_actor()
+        if parsed.path == "/api/breakglass":
+            self._handle_breakglass(payload, actor, names)
+            return
         enabled = bool(payload.get("enabled", True))
         restoring = parsed.path == "/api/resume" or (parsed.path == "/api/toggle" and enabled)
         if restoring and actor != "owner":
@@ -403,6 +451,64 @@ class KillswitchHTTPHandler(BaseHTTPRequestHandler):
             core.mutate_state(path, _apply_web_resume, actor=f"{actor}-web-ui", allow_init=True)
             core.log_audit_event("panic_cleared", {"reason": note, "actor": actor})
 
+        self._send_json(200, {"status": "ok"})
+
+    def _handle_breakglass(self, payload: dict[str, Any], actor: str, names: list[str]) -> None:
+        op = str(payload.get("op", ""))
+        if op not in ("on", "off", "grant", "revoke"):
+            self._send_json(400, {"status": "error", "reason": "op must be on|off|grant|revoke"})
+            return
+        if op in ("on", "grant") and actor != "owner":
+            core.log_audit_event(
+                "web_denied",
+                {"path": "/api/breakglass", "actor": actor, "ancestors": names, "reason": "open is owner-only"},
+            )
+            msg = f"break-glass open is owner-only (caller detected as {actor})"
+            self._send_json(403, {"status": "refused", "reason": msg})
+            return
+        path = core.state_path()
+        vendor = str(payload.get("vendor", "")).lower().strip()
+        reason = core._sanitize_audit_text(str(payload.get("reason", "")), 200)
+        result: dict[str, Any] = {}
+
+        def _apply(state: dict[str, Any]) -> None:
+            sec = breakglass.normalize(state)
+            if op == "on":
+                sec["enabled"] = True
+            elif op == "off":
+                sec["enabled"] = False
+                sec["grants"] = {}
+            elif op == "grant":
+                if not sec["enabled"]:
+                    raise core.KillswitchRefusedError("break-glass is OFF")
+                if not core.VENDOR_NAME_RE.fullmatch(vendor) or not reason:
+                    raise ValueError("valid vendor and reason are required")
+                scopes = payload.get("scopes") or []
+                if not isinstance(scopes, list):
+                    raise ValueError("scopes must be a list")
+                ttl = payload.get("ttl_min")
+                if not isinstance(ttl, int) or isinstance(ttl, bool):
+                    raise ValueError("ttl_min must be an integer")
+                sec["grants"][vendor] = breakglass.make_grant(
+                    sec, ttl_min=ttl, reason=reason, actor=actor, scopes=[str(x) for x in scopes]
+                )
+                result.update(sec["grants"][vendor])
+            else:
+                if vendor in ("", "*", "all"):
+                    sec["grants"] = {}
+                else:
+                    sec["grants"].pop(vendor, None)
+
+        try:
+            core.mutate_state(path, _apply, actor=f"{actor}-web-ui")
+        except (core.KillswitchRefusedError, ValueError) as exc:
+            self._send_json(400, {"status": "refused", "reason": str(exc)})
+            return
+        event = {"on": "breakglass_enable", "off": "breakglass_disable"}.get(op, f"breakglass_{op}")
+        core.log_audit_event(
+            event,
+            {"vendor": vendor, "reason": reason, "actor": actor, "expires_at": result.get("expires_at")},
+        )
         self._send_json(200, {"status": "ok"})
 
     def log_message(self, format: str, *args: Any) -> None:

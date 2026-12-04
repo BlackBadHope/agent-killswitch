@@ -244,6 +244,35 @@ Add to `~/.claude.json` (or `.mcp.json`), `~/.cursor/mcp.json`, or `~/.gemini/an
 
 ---
 
+## Break-Glass (vendor-agnostic, OFF by default)
+
+Sometimes the right incident response is "cut vendor A, but let vendor B repair it". **Break-Glass** is a
+time-bounded, audited, per-vendor exception to a vendor/scope switch that is OFF. It works for any vendor name
+(2, 3 or 10+: `claude`, `codex`, `antigravity`, `cursor`, `windsurf`, `aider`, `opencode`, `grok`, or your own).
+
+```bash
+agent-killswitch breakglass on                                   # owner-only; feature is OFF until you do this
+agent-killswitch breakglass grant codex --ttl 30 --reason "INC-42 repair" [--scope git_push]
+agent-killswitch breakglass status [--json]
+agent-killswitch breakglass revoke codex       # or: revoke --all   (any caller may close)
+agent-killswitch breakglass off                # disables and clears every grant
+```
+
+The Web UI has a matching Break-Glass panel (`/api/breakglass`; opening is owner-only).
+
+**Hard invariants (all covered by tests, no mocks of policy logic):**
+
+- `master_panic: true` ALWAYS wins over any grant.
+- `breakglass.enabled: false` ALWAYS denies, even if grants exist in the file.
+- Grants expire (`expires_at`), TTL is capped by `max_ttl_min` (default 120); expiry or a malformed grant fails closed.
+- Optional `--scope` narrows a grant to listed actions; `unknown_llm` and cloud-PANIC blocks are never bypassed.
+- Only the human owner can enable or grant (agents and MCP cannot); anyone can revoke or switch it off.
+- Every enable / grant / allow / revoke / disable is written to the audit log.
+
+**Why OFF by default?** An emergency override is itself an attack surface. Teams on a single vendor never need it,
+and an untouched config keeps the exact pre-existing semantics (the `breakglass` section is optional;
+legacy state files load unchanged with `{"enabled": false, "max_ttl_min": 120, "grants": {}}`).
+
 ## Cloud Control Plane PANIC Sync (`cloud-sync`)
 
 Connect local `agent-killswitch` to the Integrity Cloud Control Plane ([integrityharness.dev](https://integrityharness.dev)) so pressing the Dashboard's **Big Red PANIC** button halts local agents automatically:
